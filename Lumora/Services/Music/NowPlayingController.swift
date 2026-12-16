@@ -1,383 +1,296 @@
+//
+//  NowPlayingController.swift
+//  Lumora
+//
+//  Real-time macOS Now Playing controller via Apple-signed /usr/bin/perl
+//  mediaremote-adapter.pl (works reliably on macOS 15.4+ through macOS 27).
+//
+
 import AppKit
 import Combine
+import CryptoKit
 import Foundation
 import OSLog
 
 @MainActor
 final class NowPlayingController: MediaControllerProtocol {
-    private enum PlaybackCommand: UInt32 {
-        case togglePlayPause = 2
-        case nextTrack = 4
-        case previousTrack = 5
-    }
-
-    private struct PendingOptimisticToggle {
-        let until: Date
-        let expectedIsPlaying: Bool
-    }
-
     private let subject = CurrentValueSubject<PlaybackState, Never>(PlaybackState())
     private let logger = Logger(subsystem: "com.conbenksl.lumora", category: "NowPlaying")
-    private let optimisticToggleProtectionWindow: TimeInterval = 0.8
-    private let optimisticElapsedTolerance: TimeInterval = 1.0
 
-    private var pollingTask: Task<Void, Never>?
-    private var initialRefreshTask: Task<Void, Never>?
-    private var pendingOptimisticToggle: PendingOptimisticToggle?
-    private var isRefreshInFlight = false
+    private var streamProcess: Process?
+    private var streamBuffer = Data()
+    private var adapterScriptURL: URL?
+    private var frameworkURL: URL?
+    private var isShuttingDown = false
 
     var playbackStatePublisher: AnyPublisher<PlaybackState, Never> {
         subject.removeDuplicates().eraseToAnyPublisher()
     }
 
     init() {
-        startStreamingUpdates()
-        scheduleInitialRefreshes()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.shutdown() }
+        }
+
+        Task { [weak self] in
+            await self?.prepareAndStart()
+        }
     }
 
     deinit {
-        initialRefreshTask?.cancel()
-        pollingTask?.cancel()
+        streamProcess?.terminate()
     }
-}
 
-extension NowPlayingController {
+    func shutdown() {
+        isShuttingDown = true
+        stopStream()
+    }
+
     func refresh() {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            await self.refreshSnapshot(context: "refresh")
+        guard let script = adapterScriptURL, let fw = frameworkURL else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            guard let data = Self.runAdapter(script: script, framework: fw, args: ["get", "--now"]),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            await self?.applyPayload(json)
         }
     }
 
     func restartStreaming() {
-        cleanupStream()
-        startStreamingUpdates()
-        scheduleInitialRefreshes()
+        stopStream()
+        startStream()
+        refresh()
     }
 
     func togglePlayPause(displayedTime: TimeInterval?) {
-        sendCommand(.togglePlayPause, displayedTime: displayedTime)
+        var optimistic = subject.value
+        if let displayedTime { optimistic.currentTime = displayedTime }
+        optimistic.isPlaying.toggle()
+        optimistic.lastUpdated = Date()
+        subject.send(optimistic)
+        sendAdapterCommand(["send", "2"])
     }
 
     func nextTrack() {
-        sendCommand(.nextTrack)
+        sendAdapterCommand(["send", "4"])
     }
 
     func previousTrack() {
-        sendCommand(.previousTrack)
+        sendAdapterCommand(["send", "5"])
+    }
+
+    func seekTo(_ time: TimeInterval) {
+        let clamped = max(0, min(time, max(0, subject.value.duration)))
+        var optimistic = subject.value
+        optimistic.currentTime = clamped
+        optimistic.lastUpdated = Date()
+        subject.send(optimistic)
+        let micros = Int64((clamped * 1_000_000).rounded())
+        sendAdapterCommand(["seek", "\(micros)"])
     }
 
     func openSourceApp() {
-        let configuration = NSWorkspace.OpenConfiguration()
-
-        if let bundleIdentifier = subject.value.bundleIdentifier,
-           let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
-            NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { _, _ in }
+        let config = NSWorkspace.OpenConfiguration()
+        if let bundleId = subject.value.bundleIdentifier,
+           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
+            NSWorkspace.shared.openApplication(at: url, configuration: config) { _, _ in }
             return
         }
-
         NSWorkspace.shared.openApplication(
             at: URL(fileURLWithPath: "/System/Applications/Music.app"),
-            configuration: configuration
+            configuration: config
         ) { _, _ in }
     }
 
-    // Seeking remains disabled because MediaRemote's set-elapsed-time command
-    // reports failure on current macOS releases.
-}
+    // MARK: - Setup & Stream Lifecycle
 
-private extension NowPlayingController {
-    func startStreamingUpdates() {
-        cleanupStream()
-        pollingTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            while !Task.isCancelled {
-                await self.refreshSnapshot(context: "poll")
-                do {
-                    try await Task.sleep(for: .milliseconds(750))
-                } catch {
-                    return
+    private func prepareAndStart() async {
+        guard let script = Bundle.main.url(forResource: "mediaremote-adapter", withExtension: "pl"),
+              let zipURL = Bundle.main.url(forResource: "MediaRemoteAdapter.framework", withExtension: "zip") else {
+            logger.error("Missing mediaremote-adapter resources in bundle")
+            return
+        }
+
+        let extracted = await Task.detached(priority: .userInitiated) {
+            Self.extractFrameworkIfNeeded(from: zipURL)
+        }.value
+
+        guard let framework = extracted else {
+            logger.error("Failed to prepare MediaRemoteAdapter.framework")
+            return
+        }
+
+        adapterScriptURL = script
+        frameworkURL = framework
+        startStream()
+        refresh()
+    }
+
+    private func startStream() {
+        guard !isShuttingDown, let script = adapterScriptURL, let fw = frameworkURL else { return }
+        stopStream()
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        proc.arguments = [script.path, fw.path, "stream", "--no-diff", "--debounce=80"]
+
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let chunk = handle.availableData
+            guard !chunk.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
+            Task { @MainActor [weak self] in
+                self?.consumeStreamChunk(chunk)
+            }
+        }
+
+        proc.terminationHandler = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isShuttingDown else { return }
+                try? await Task.sleep(for: .seconds(2))
+                if !self.isShuttingDown && self.streamProcess == nil {
+                    self.startStream()
                 }
             }
         }
-    }
 
-    private func scheduleInitialRefreshes() {
-        initialRefreshTask?.cancel()
-        initialRefreshTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-
-            await self.refreshSnapshot(context: "initial-refresh")
-
-            for delay in [0.75, 1.5] {
-                try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled else { return }
-                guard self.needsInitialRefreshRetry else { return }
-                await self.refreshSnapshot(context: "initial-refresh-retry")
-            }
+        do {
+            try proc.run()
+            streamProcess = proc
+            logger.notice("Started MediaRemote adapter stream (pid=\(proc.processIdentifier))")
+        } catch {
+            logger.error("Failed to launch mediaremote-adapter stream: \(error.localizedDescription)")
         }
     }
 
-    private var needsInitialRefreshRetry: Bool {
-        let state = subject.value
-        return !state.hasDisplayableContent || state.artworkData == nil
-    }
-
-    private func cleanupStream() {
-        pollingTask?.cancel()
-        pollingTask = nil
-    }
-
-    @discardableResult
-    private func refreshSnapshot(context: String) async -> Bool {
-        guard !isRefreshInFlight else { return false }
-        isRefreshInFlight = true
-        defer { isRefreshInFlight = false }
-
-        let result: Result<MediaRemoteSnapshot, MediaRemoteClientError> = await withCheckedContinuation { continuation in
-            MediaRemoteClient.shared.fetchNowPlayingInfo { result in
-                continuation.resume(returning: result)
-            }
+    private func stopStream() {
+        if let proc = streamProcess {
+            (proc.standardOutput as? Pipe)?.fileHandleForReading.readabilityHandler = nil
+            if proc.isRunning { proc.terminate() }
+            streamProcess = nil
         }
+        streamBuffer.removeAll(keepingCapacity: true)
+    }
 
-        switch result {
-        case .success(let snapshot):
-            applySnapshot(snapshot)
-            return true
-        case .failure(let error):
-            logger.error("Now-playing refresh failed during \(context, privacy: .public): \(String(describing: error), privacy: .public)")
-            return false
+    private func consumeStreamChunk(_ chunk: Data) {
+        streamBuffer.append(chunk)
+        let newline = UInt8(ascii: "\n")
+        while let idx = streamBuffer.firstIndex(of: newline) {
+            let lineData = streamBuffer[..<idx]
+            streamBuffer.removeSubrange(...idx)
+            guard !lineData.isEmpty,
+                  let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                  let payload = obj["payload"] as? [String: Any] else { continue }
+            applyPayload(payload)
         }
     }
 
-    private func sendCommand(_ command: PlaybackCommand, displayedTime: TimeInterval? = nil) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.logger.debug(
-                "sendCommand command=\(command.rawValue) displayedTime=\(String(describing: displayedTime), privacy: .public) currentTime=\(self.subject.value.currentTime, privacy: .public) isPlaying=\(self.subject.value.isPlaying, privacy: .public) lastUpdated=\(self.subject.value.lastUpdated.ISO8601Format(), privacy: .public)"
-            )
-            self.applyOptimisticState(for: command, displayedTime: displayedTime)
-            guard MediaRemoteClient.shared.send(command: command.rawValue) else {
-                self.logger.error("MediaRemote command \(command.rawValue) could not be sent")
-                return
-            }
-
-            try? await Task.sleep(for: .milliseconds(200))
-            self.refresh()
-        }
-    }
-
-    private func applyOptimisticState(for command: PlaybackCommand, displayedTime: TimeInterval?) {
-        guard command == .togglePlayPause else { return }
-
-        let current = subject.value
-        let now = Date()
-        let optimisticCurrentTime = displayedTime.map {
-            clampedElapsedTime($0, duration: current.duration)
-        } ?? projectedElapsedTime(for: current, at: now)
-
-        var optimistic = current
-        optimistic.currentTime = optimisticCurrentTime
-        optimistic.lastUpdated = now
-        optimistic.isPlaying.toggle()
-        pendingOptimisticToggle = PendingOptimisticToggle(
-            until: now.addingTimeInterval(optimisticToggleProtectionWindow),
-            expectedIsPlaying: optimistic.isPlaying
-        )
-        logger.debug(
-            "optimisticToggle displayedTime=\(String(describing: displayedTime), privacy: .public) optimisticCurrentTime=\(optimisticCurrentTime, privacy: .public) previousCurrentTime=\(current.currentTime, privacy: .public) previousIsPlaying=\(current.isPlaying, privacy: .public) optimisticIsPlaying=\(optimistic.isPlaying, privacy: .public) protectUntil=\(self.pendingOptimisticToggle?.until.ISO8601Format() ?? "nil", privacy: .public)"
-        )
-        subject.send(optimistic)
-    }
-
-    private func clampedElapsedTime(_ elapsedTime: TimeInterval, duration: TimeInterval) -> TimeInterval {
-        guard duration > 0 else { return max(0, elapsedTime) }
-        return min(max(0, elapsedTime), duration)
-    }
-
-    private func applySnapshot(_ snapshot: MediaRemoteSnapshot) {
-        if snapshot.title == nil && snapshot.artist == nil && !snapshot.isPlaying {
+    private func applyPayload(_ payload: [String: Any]) {
+        if payload.isEmpty {
             if subject.value.hasDisplayableContent {
                 subject.send(PlaybackState())
             }
             return
         }
 
-        let payload = NowPlayingPayload(
-            title: snapshot.title,
-            artist: snapshot.artist,
-            album: snapshot.album,
-            duration: snapshot.duration,
-            elapsedTime: snapshot.elapsedTime,
-            timestamp: snapshot.timestamp,
-            playbackRate: snapshot.playbackRate,
-            artworkData: snapshot.artworkData?.base64EncodedString(),
-            playing: snapshot.isPlaying,
-            bundleIdentifier: snapshot.bundleIdentifier
-        )
+        let prev = subject.value
+        let title = (payload["title"] as? String) ?? ""
+        let artist = (payload["artist"] as? String) ?? ""
+        let album = (payload["album"] as? String) ?? ""
+        let isPlaying = (payload["playing"] as? Bool) ?? ((payload["playbackRate"] as? Double ?? 0) > 0)
 
-        let previousState = subject.value
-        let state = makePlaybackState(payload: payload, previous: previousState)
-        let reconciledState = reconcileSnapshotIfNeeded(
-            snapshot: payload,
-            incoming: state,
-            previous: previousState
-        )
-        logger.debug(
-            "applySnapshot playing=\(snapshot.isPlaying, privacy: .public) elapsedTime=\(String(describing: snapshot.elapsedTime), privacy: .public) playbackRate=\(String(describing: snapshot.playbackRate), privacy: .public) timestamp=\(String(describing: snapshot.timestamp), privacy: .public) -> currentTime=\(reconciledState.currentTime, privacy: .public) isPlaying=\(reconciledState.isPlaying, privacy: .public) lastUpdated=\(reconciledState.lastUpdated.ISO8601Format(), privacy: .public)"
-        )
-        subject.send(reconciledState)
-    }
-
-    private func reconcileSnapshotIfNeeded(
-        snapshot: NowPlayingPayload,
-        incoming: PlaybackState,
-        previous: PlaybackState
-    ) -> PlaybackState {
-        guard let pending = pendingOptimisticToggle else { return incoming }
-
-        let now = Date()
-        guard now < pending.until else {
-            pendingOptimisticToggle = nil
-            return incoming
+        if title.isEmpty && artist.isEmpty && !isPlaying {
+            if prev.hasDisplayableContent { subject.send(PlaybackState()) }
+            return
         }
 
-        let previousProjectedTime = projectedElapsedTime(for: previous, at: now)
-        let incomingProjectedTime = projectedElapsedTime(for: incoming, at: now)
-        let hasExplicitTransportToggle = snapshot.playing != nil
-        let hasStaleTransportState = hasExplicitTransportToggle
-            && incoming.isPlaying != pending.expectedIsPlaying
-        let hasLargeElapsedJump = abs(incomingProjectedTime - previousProjectedTime) > optimisticElapsedTolerance
+        let duration = (payload["duration"] as? Double) ?? prev.duration
+        let rate = (payload["playbackRate"] as? Double) ?? (isPlaying ? 1.0 : 0.0)
+        let elapsed = (payload["elapsedTimeNow"] as? Double)
+            ?? (payload["elapsedTime"] as? Double)
+            ?? prev.currentTime
 
-        guard hasStaleTransportState || hasLargeElapsedJump else {
-            if hasExplicitTransportToggle && incoming.isPlaying == pending.expectedIsPlaying {
-                pendingOptimisticToggle = nil
+        let bundleId = (payload["bundleIdentifier"] as? String) ?? prev.bundleIdentifier
+        let artworkData: Data? = {
+            if let b64 = payload["artworkData"] as? String, !b64.isEmpty {
+                return Data(base64Encoded: b64)
             }
-            return incoming
-        }
+            if title == prev.title && artist == prev.artist {
+                return prev.artworkData
+            }
+            return nil
+        }()
 
-        var reconciled = incoming
-        reconciled.isPlaying = pending.expectedIsPlaying
-        reconciled.currentTime = previousProjectedTime
-        reconciled.lastUpdated = now
-        logger.debug(
-            "reconcileSnapshot previousProjected=\(previousProjectedTime, privacy: .public) incomingProjected=\(incomingProjectedTime, privacy: .public) reconciledCurrentTime=\(reconciled.currentTime, privacy: .public) incomingIsPlaying=\(incoming.isPlaying, privacy: .public) expectedIsPlaying=\(pending.expectedIsPlaying, privacy: .public)"
-        )
-        return reconciled
-    }
-
-    private func projectedElapsedTime(for state: PlaybackState, at date: Date) -> TimeInterval {
-        guard state.isPlaying else {
-            return clampedElapsedTime(state.currentTime, duration: state.duration)
-        }
-
-        let delta = max(0, date.timeIntervalSince(state.lastUpdated))
-        return clampedElapsedTime(state.currentTime + (delta * state.playbackRate), duration: state.duration)
-    }
-
-    private func makePlaybackState(
-        payload: NowPlayingPayload,
-        previous: PlaybackState
-    ) -> PlaybackState {
-        let bundleIdentifier = payload.bundleIdentifier
-            ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        let title = resolvedString(payload.title)
-        let artist = resolvedString(payload.artist)
-        let album = resolvedString(payload.album)
-
-        return PlaybackState(
-            bundleIdentifier: bundleIdentifier,
-            isPlaying: payload.playing ?? false,
+        let updated = PlaybackState(
+            bundleIdentifier: bundleId,
+            isPlaying: isPlaying,
             title: title,
             artist: artist,
             album: album,
-            currentTime: resolvedDouble(payload.elapsedTime),
-            duration: resolvedDouble(payload.duration),
-            playbackRate: resolvedDouble(payload.playbackRate),
-            lastUpdated: payload.timestamp ?? Date(),
-            artworkData: resolvedArtworkData(
-                payload.artworkData,
-                previous: previous,
-                bundleIdentifier: bundleIdentifier,
-                title: title,
-                artist: artist,
-                album: album
-            )
+            currentTime: max(0, elapsed),
+            duration: max(0, duration),
+            playbackRate: rate > 0 ? rate : 1.0,
+            lastUpdated: Date(),
+            artworkData: artworkData
         )
+        subject.send(updated)
     }
 
-    private func resolvedString(_ value: String?) -> String {
-        value ?? ""
-    }
-
-    private func resolvedDouble(_ value: Double?) -> Double {
-        value ?? 0
-    }
-
-    private func resolvedArtworkData(
-        _ value: String?,
-        previous: PlaybackState,
-        bundleIdentifier: String?,
-        title: String,
-        artist: String,
-        album: String
-    ) -> Data? {
-        if let value, !value.isEmpty {
-            return Data(base64Encoded: value)
+    private func sendAdapterCommand(_ args: [String]) {
+        guard let script = adapterScriptURL, let fw = frameworkURL else { return }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            _ = Self.runAdapter(script: script, framework: fw, args: args)
+            try? await Task.sleep(for: .milliseconds(250))
+            await self?.refresh()
         }
-        guard let previousArtwork = previous.artworkData else { return nil }
-        guard isSameNowPlayingItem(
-            previous: previous,
-            bundleIdentifier: bundleIdentifier,
-            title: title,
-            artist: artist,
-            album: album
-        ) else {
+    }
+
+    private nonisolated static func runAdapter(script: URL, framework: URL, args: [String]) -> Data? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        proc.arguments = [script.path, framework.path] + args
+        let out = Pipe()
+        proc.standardOutput = out
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            return data
+        } catch {
             return nil
         }
-        return previousArtwork
     }
 
-    private func isSameNowPlayingItem(
-        previous: PlaybackState,
-        bundleIdentifier: String?,
-        title: String,
-        artist: String,
-        album: String
-    ) -> Bool {
-        let previousTitle = normalizedPlaybackText(previous.title)
-        let incomingTitle = normalizedPlaybackText(title)
-        guard !incomingTitle.isEmpty, incomingTitle == previousTitle else {
-            return false
+    private nonisolated static func extractFrameworkIfNeeded(from zipURL: URL) -> URL? {
+        guard let zipData = try? Data(contentsOf: zipURL) else { return nil }
+        let hash = SHA256.hash(data: zipData).map { String(format: "%02x", $0) }.joined()
+        let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("com.conbenksl.lumora/MusicAdapter/\(hash)", isDirectory: true)
+        let fwURL = cacheDir.appendingPathComponent("MediaRemoteAdapter.framework", isDirectory: true)
+
+        if FileManager.default.fileExists(atPath: fwURL.appendingPathComponent("MediaRemoteAdapter").path) {
+            return fwURL
         }
 
-        return playbackFieldMatches(incoming: artist, previous: previous.artist)
-            && playbackFieldMatches(incoming: album, previous: previous.album)
-            && playbackFieldMatches(incoming: bundleIdentifier, previous: previous.bundleIdentifier)
+        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let unzip = Process()
+        unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        unzip.arguments = ["-xk", zipURL.path, cacheDir.path]
+        do {
+            try unzip.run()
+            unzip.waitUntilExit()
+            return FileManager.default.fileExists(atPath: fwURL.appendingPathComponent("MediaRemoteAdapter").path) ? fwURL : nil
+        } catch {
+            return nil
+        }
     }
-
-    private func playbackFieldMatches(incoming: String?, previous: String?) -> Bool {
-        let incomingText = normalizedPlaybackText(incoming)
-        let previousText = normalizedPlaybackText(previous)
-        return incomingText.isEmpty || previousText.isEmpty || incomingText == previousText
-    }
-
-    private func normalizedPlaybackText(_ value: String?) -> String {
-        (value ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-    }
-}
-
-private struct NowPlayingPayload {
-    let title: String?
-    let artist: String?
-    let album: String?
-    let duration: Double?
-    let elapsedTime: Double?
-    let timestamp: Date?
-    let playbackRate: Double?
-    let artworkData: String?
-    let playing: Bool?
-    let bundleIdentifier: String?
 }

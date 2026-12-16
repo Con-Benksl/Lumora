@@ -148,9 +148,7 @@ final class MusicManager: ObservableObject {
     func nextTrack() { controller.nextTrack() }
     func previousTrack() { controller.previousTrack() }
     func openSourceApp() { controller.openSourceApp() }
-    /// Seeking is disabled because the system elapsed-time command currently fails.
-    /// See NowPlayingController for details.
-    func seekTo(_ time: TimeInterval) {}
+    func seekTo(_ time: TimeInterval) { controller.seekTo(time) }
 
     private func resolveSourceApp(bundleIdentifier: String?) -> SourceApp? {
         let trimmedBundleIdentifier = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)

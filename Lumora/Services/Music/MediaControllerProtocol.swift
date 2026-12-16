@@ -9,5 +9,6 @@ protocol MediaControllerProtocol: AnyObject {
     func togglePlayPause(displayedTime: TimeInterval?)
     func nextTrack()
     func previousTrack()
+    func seekTo(_ time: TimeInterval)
     func openSourceApp()
 }

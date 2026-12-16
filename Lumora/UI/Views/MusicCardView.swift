@@ -250,8 +250,14 @@ struct MusicCardView: View {
                             .shadow(color: ObsidianTheme.geminiViolet.opacity(0.55), radius: 4)
                     }
                     .frame(maxHeight: .infinity, alignment: .center)
+                    .contentShape(Rectangle())
+                    .onTapGesture { location in
+                        guard duration > 0, geo.size.width > 0 else { return }
+                        let ratio = min(max(location.x / geo.size.width, 0), 1)
+                        musicManager.seekTo(ratio * duration)
+                    }
                 }
-                .frame(height: 8)
+                .frame(height: 10)
                 .onHover { hovering in
                     withAnimation(.easeOut(duration: 0.14)) { isHoveringTrack = hovering }
                 }
