@@ -154,7 +154,7 @@ final class NotchViewModel: ObservableObject {
                 self.notchOpen(reason: .hover)
             }
             hoverTimer = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.10, execute: item)
         } else if !isHovering && status == .opened {
             let exitSize = openedSize
             let exitPage = contentType.id
@@ -171,7 +171,7 @@ final class NotchViewModel: ObservableObject {
                 self.notchClose(restorePreviousApp: NSApp.isActive)
             }
             hoverCloseTimer = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: item)
         }
     }
 
@@ -236,8 +236,8 @@ final class NotchViewModel: ObservableObject {
 
         withAnimation(.panelOpen) {
             status = .opened
-            animatedTopCornerRadius = 14
-            animatedBottomCornerRadius = 26
+            animatedTopCornerRadius = 16
+            animatedBottomCornerRadius = 28
         }
     }
 

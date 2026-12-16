@@ -2,19 +2,15 @@
 //  NotchGeometry.swift
 //  Lumora
 //
-//  Geometry calculations for the notch
-//
 
 import CoreGraphics
 import Foundation
 
-/// Pure geometry calculations for the notch
 struct NotchGeometry: Sendable {
     let deviceNotchRect: CGRect
     let screenRect: CGRect
     let windowHeight: CGFloat
 
-    /// The notch rect in screen coordinates (for hit testing with global mouse position)
     var notchScreenRect: CGRect {
         CGRect(
             x: screenRect.midX - deviceNotchRect.width / 2,
@@ -24,9 +20,8 @@ struct NotchGeometry: Sendable {
         )
     }
 
-    /// The opened panel rect in screen coordinates for a given size
     func openedScreenRect(for size: CGSize) -> CGRect {
-        return CGRect(
+        CGRect(
             x: screenRect.midX - size.width / 2,
             y: screenRect.maxY - size.height,
             width: size.width,
@@ -34,11 +29,10 @@ struct NotchGeometry: Sendable {
         )
     }
 
-    /// Matches the closed panel frame, including the activity indicators.
     func closedPanelSize(expansionWidth: CGFloat = 0) -> CGSize {
         CGSize(
             width: deviceNotchRect.width + expansionWidth + 24,
-            height: max(24, deviceNotchRect.height)
+            height: max(26, deviceNotchRect.height)
         )
     }
 
@@ -46,18 +40,22 @@ struct NotchGeometry: Sendable {
         openedScreenRect(for: closedPanelSize(expansionWidth: expansionWidth))
     }
 
-    /// A small margin makes the closed notch easier to acquire with the pointer.
+    /// Generous top-edge acquisition zone so moving cursor into the notch always feels effortless.
     func isPointInNotch(_ point: CGPoint, expansionWidth: CGFloat = 0) -> Bool {
-        closedScreenRect(expansionWidth: expansionWidth)
-            .insetBy(dx: -5, dy: -5).contains(point)
+        let base = closedScreenRect(expansionWidth: expansionWidth)
+        let target = CGRect(
+            x: base.minX - 14,
+            y: base.minY - 10,
+            width: base.width + 28,
+            height: base.height + 16
+        )
+        return target.contains(point)
     }
 
-    /// Check if a point is in the opened panel area
     func isPointInOpenedPanel(_ point: CGPoint, size: CGSize) -> Bool {
-        openedScreenRect(for: size).contains(point)
+        openedScreenRect(for: size).insetBy(dx: -12, dy: -12).contains(point)
     }
 
-    /// Check if a point is outside the opened panel (for closing)
     func isPointOutsidePanel(_ point: CGPoint, size: CGSize) -> Bool {
         !openedScreenRect(for: size).contains(point)
     }

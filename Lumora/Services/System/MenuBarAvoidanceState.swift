@@ -7,7 +7,8 @@ struct MenuBarAvoidanceState {
     private let settleInterval: TimeInterval = 0.3
 
     mutating func begin() {
-        isYielding = true
+        // Never hide Lumora before real menu-bar collision data is observed.
+        isYielding = false
         clearSince = nil
     }
 
@@ -31,7 +32,8 @@ struct MenuBarAvoidanceState {
     }
 
     static func hasCollision(items: [CGRect]?, protectedRect: CGRect?) -> Bool {
-        guard let items, let protectedRect else { return true }
+        // If Accessibility isn't granted (items == nil), never lock out the notch.
+        guard let items, !items.isEmpty, let protectedRect else { return false }
         let protectedArea = protectedRect.insetBy(dx: -4, dy: 0)
         return items.contains { $0.intersects(protectedArea) }
     }

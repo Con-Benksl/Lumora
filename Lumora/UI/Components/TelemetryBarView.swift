@@ -2,7 +2,7 @@
 //  TelemetryBarView.swift
 //  Lumora
 //
-//  Sleek single-row frosted instrument telemetry bar (CPU, MEM, BAT, NET).
+//  Apple Watch Ultra-inspired micro-ring telemetry instrument bar.
 //
 
 import SwiftUI
@@ -14,75 +14,85 @@ struct TelemetryBarView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            metricCell(
+            ringMetric(
                 icon: "cpu",
                 label: "CPU",
                 value: "\(Int((snap.cpuUsage * 100).rounded()))%",
-                tint: cpuTint,
-                fillRatio: snap.cpuUsage
+                ratio: snap.cpuUsage,
+                tint: cpuTint
             )
             divider
-            metricCell(
+            ringMetric(
                 icon: "memorychip",
-                label: "MEM",
+                label: "Memory",
                 value: String(format: "%.0f/%.0fG", snap.memoryUsedGB, max(1, snap.memoryTotalGB)),
-                tint: memTint,
-                fillRatio: snap.memoryRatio
+                ratio: snap.memoryRatio,
+                tint: memTint
             )
             divider
-            metricCell(
-                icon: batteryIcon,
-                label: "BAT",
+            ringMetric(
+                icon: snap.isCharging ? "bolt.fill" : "battery.100percent",
+                label: "Battery",
                 value: snap.batteryLevel.map { "\(Int(($0 * 100).rounded()))%" } ?? "AC",
-                tint: batteryTint,
-                fillRatio: snap.batteryLevel
+                ratio: snap.batteryLevel ?? 1.0,
+                tint: batteryTint
             )
             divider
-            metricCell(
-                icon: "arrow.down.arrow.up",
-                label: "NET",
-                value: "↓\(PerformanceMonitor.formatSpeed(snap.downloadBytesPerSec))",
-                tint: snap.downloadBytesPerSec > 4096 ? ObsidianTheme.sky : Color.white.opacity(0.55),
-                fillRatio: nil
-            )
+            netMetric
         }
-        .frame(height: 36)
-        .obsidianCard(cornerRadius: 12)
+        .frame(height: 38)
+        .obsidianCard(cornerRadius: 13)
     }
 
     private var divider: some View {
         Rectangle()
-            .fill(Color.white.opacity(0.08))
-            .frame(width: 0.6, height: 16)
+            .fill(Color.white.opacity(0.09))
+            .frame(width: 0.6, height: 18)
     }
 
-    private func metricCell(icon: String, label: String, value: String, tint: Color, fillRatio: Double?) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(tint)
+    private func ringMetric(icon: String, label: String, value: String, ratio: Double, tint: Color) -> some View {
+        HStack(spacing: 6) {
+            ZStack {
+                Circle()
+                    .stroke(Color.white.opacity(0.12), lineWidth: 1.8)
+                Circle()
+                    .trim(from: 0, to: CGFloat(min(max(ratio, 0.04), 1.0)))
+                    .stroke(tint, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .shadow(color: tint.opacity(0.45), radius: 2)
+                Image(systemName: icon)
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(tint)
+            }
+            .frame(width: 17, height: 17)
 
             Text(value)
-                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Color.white.opacity(0.90))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .help(label)
+    }
+
+    private var netMetric: some View {
+        let active = snap.downloadBytesPerSec > 4096
+        let tint = active ? ObsidianTheme.sky : Color.white.opacity(0.48)
+        return HStack(spacing: 5) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(tint)
+                .shadow(color: active ? tint.opacity(0.5) : .clear, radius: 3)
+
+            Text(PerformanceMonitor.formatSpeed(snap.downloadBytesPerSec))
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(Color.white.opacity(0.88))
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .bottom) {
-            if let ratio = fillRatio {
-                GeometryReader { geo in
-                    Capsule()
-                        .fill(tint.opacity(0.55))
-                        .frame(width: max(2, (geo.size.width - 24) * min(max(ratio, 0), 1)), height: 1.5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                }
-                .frame(height: 2)
-                .padding(.bottom, 2)
-            }
-        }
-        .help(label)
+        .help("Network Download")
     }
 
     private var cpuTint: Color {
@@ -103,18 +113,6 @@ struct TelemetryBarView: View {
             if level <= 0.15 { return ObsidianTheme.coral }
             if level <= 0.30 { return ObsidianTheme.amber }
         }
-        return Color.white.opacity(0.82)
-    }
-
-    private var batteryIcon: String {
-        if snap.isCharging { return "battery.100percent.bolt" }
-        guard let level = snap.batteryLevel else { return "powerplug.fill" }
-        switch level {
-        case 0.80...: return "battery.100percent"
-        case 0.55...: return "battery.75percent"
-        case 0.30...: return "battery.50percent"
-        case 0.12...: return "battery.25percent"
-        default: return "battery.0percent"
-        }
+        return Color.white.opacity(0.86)
     }
 }

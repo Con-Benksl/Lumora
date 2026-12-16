@@ -2,7 +2,7 @@
 //  MusicCardView.swift
 //  Lumora
 //
-//  Studio-grade Obsidian Liquid Glass now-playing card.
+//  Cinematic Apple Music / visionOS Liquid Glass now-playing stage.
 //
 
 import AppKit
@@ -13,6 +13,7 @@ struct MusicCardView: View {
     let onOpenSourceApp: () -> Void
 
     @State private var isHoveringTrack = false
+    @State private var isHoveringArtwork = false
     @State private var keyMonitor: Any?
 
     private var accentColors: [Color] {
@@ -26,45 +27,113 @@ struct MusicCardView: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
-            artworkHero
+        let cardShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
+        VStack(spacing: 12) {
+            HStack(spacing: 14) {
+                artworkHero
+
+                VStack(alignment: .leading, spacing: 10) {
+                    // Track identity + live equalizer
+                    HStack(alignment: .top, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2.5) {
                             Text(primaryTitle)
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(Color.white.opacity(0.96))
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .tracking(-0.2)
+                                .foregroundStyle(Color.white.opacity(0.98))
                                 .lineLimit(1)
 
-                            if musicManager.playbackState.isPlaying {
-                                FluidWaveformView(
-                                    isPlaying: true,
-                                    colors: accentColors,
-                                    barCount: 4,
-                                    barWidth: 2.0,
-                                    maxHeight: 10
-                                )
-                            }
+                            Text(secondarySubtitle)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.60))
+                                .lineLimit(1)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                        Text(secondarySubtitle)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.55))
-                            .lineLimit(1)
+                        FluidWaveformView(
+                            isPlaying: musicManager.playbackState.isPlaying,
+                            colors: accentColors,
+                            barCount: 5,
+                            barWidth: 2.1,
+                            maxHeight: 13
+                        )
+                        .padding(.top, 2)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                    transportControls
+                    // Sculpted transport cluster
+                    HStack(spacing: 10) {
+                        GlassCircleButton(
+                            systemName: "backward.fill",
+                            size: 28,
+                            iconSize: 10.5,
+                            helpText: "Previous (⌃⌘←)",
+                            action: musicManager.previousTrack
+                        )
+
+                        GlassCircleButton(
+                            systemName: musicManager.playbackState.isPlaying ? "pause.fill" : "play.fill",
+                            size: 36,
+                            iconSize: 13.5,
+                            prominent: true,
+                            helpText: "Play / Pause (Space)",
+                            action: { musicManager.togglePlayPause(displayedTime: displayedElapsedTime(at: Date())) }
+                        )
+
+                        GlassCircleButton(
+                            systemName: "forward.fill",
+                            size: 28,
+                            iconSize: 10.5,
+                            helpText: "Next (⌃⌘→)",
+                            action: musicManager.nextTrack
+                        )
+
+                        Spacer()
+
+                        if let appName = musicManager.sourceApp?.displayName {
+                            Button(action: onOpenSourceApp) {
+                                Text(appName)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(Color.white.opacity(0.56))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.white.opacity(0.08), in: Capsule())
+                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+                            }
+                            .buttonStyle(TactileScaleButtonStyle())
+                            .help("Open \(appName) (⌃O)")
+                        }
+                    }
+                }
+            }
+
+            progressRail
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+        .background {
+            ZStack {
+                // Soft blurred album art ambience fused inside the glass card
+                if let image = musicManager.albumArt {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .blur(radius: 28)
+                        .scaleEffect(1.25)
+                        .opacity(musicManager.playbackState.isPlaying ? 0.28 : 0.16)
                 }
 
-                progressRail
+                cardShape.fill(Color.black.opacity(0.32))
+
+                LinearGradient(
+                    colors: [Color.white.opacity(0.10), Color.white.opacity(0.02), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                cardShape.strokeBorder(ObsidianTheme.specularCardBorder, lineWidth: 0.8)
             }
+            .clipShape(cardShape)
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 12)
-        .obsidianCard(cornerRadius: 18, tint: musicManager.hasArtworkGradient ? leadAccent : nil)
         .onAppear { installKeyMonitor() }
         .onDisappear { removeKeyMonitor() }
     }
@@ -72,18 +141,17 @@ struct MusicCardView: View {
     // MARK: - Artwork Hero
 
     private var artworkHero: some View {
-        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
         return Button(action: onOpenSourceApp) {
             ZStack {
-                // Soft ambient chromatic bleed behind album cover
                 if let image = musicManager.albumArt {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: 64, height: 64)
-                        .blur(radius: 14)
-                        .opacity(musicManager.playbackState.isPlaying ? 0.55 : 0.25)
-                        .scaleEffect(1.08)
+                        .frame(width: 72, height: 72)
+                        .blur(radius: 16)
+                        .opacity(musicManager.playbackState.isPlaying ? 0.62 : 0.26)
+                        .scaleEffect(1.10)
                 }
 
                 ZStack(alignment: .bottomTrailing) {
@@ -94,115 +162,99 @@ struct MusicCardView: View {
                                 .scaledToFill()
                         } else {
                             ZStack {
-                                Color.white.opacity(0.08)
+                                Color.white.opacity(0.09)
                                 Image(systemName: musicManager.fallbackSymbolName)
-                                    .font(.system(size: 22, weight: .medium))
-                                    .foregroundStyle(Color.white.opacity(0.7))
+                                    .font(.system(size: 24, weight: .medium))
+                                    .foregroundStyle(Color.white.opacity(0.75))
                             }
                         }
                     }
-                    .frame(width: 66, height: 66)
+                    .frame(width: 74, height: 74)
                     .clipShape(shape)
-                    .overlay(shape.strokeBorder(Color.white.opacity(0.20), lineWidth: 0.65))
-                    .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+                    .overlay(shape.strokeBorder(Color.white.opacity(0.26), lineWidth: 0.75))
+                    .shadow(color: .black.opacity(0.42), radius: 10, y: 5)
 
                     if let icon = musicManager.sourceApp?.icon {
                         Image(nsImage: icon)
                             .resizable()
                             .scaledToFit()
-                            .frame(width: 15, height: 15)
+                            .frame(width: 16, height: 16)
                             .padding(2.5)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5)
+                                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5)
                             )
-                            .padding(3)
+                            .padding(3.5)
                     }
                 }
             }
-            .frame(width: 66, height: 66)
+            .frame(width: 74, height: 74)
+            .scaleEffect(isHoveringArtwork ? 1.035 : 1.0)
+            .animation(.spring(duration: 0.26, bounce: 0.25), value: isHoveringArtwork)
         }
         .buttonStyle(TactileScaleButtonStyle())
+        .onHover { isHoveringArtwork = $0 }
         .help("Open \(musicManager.sourceApp?.displayName ?? "Music App") (⌃O)")
     }
 
-    // MARK: - Transport Controls
-
-    private var transportControls: some View {
-        HStack(spacing: 7) {
-            GlassCircleButton(
-                systemName: "backward.fill",
-                size: 26,
-                iconSize: 10,
-                helpText: "Previous (⌃⌘←)",
-                action: musicManager.previousTrack
-            )
-
-            GlassCircleButton(
-                systemName: musicManager.playbackState.isPlaying ? "pause.fill" : "play.fill",
-                size: 34,
-                iconSize: 13,
-                prominent: true,
-                helpText: "Play / Pause (Space)",
-                action: { musicManager.togglePlayPause(displayedTime: displayedElapsedTime(at: Date())) }
-            )
-
-            GlassCircleButton(
-                systemName: "forward.fill",
-                size: 26,
-                iconSize: 10,
-                helpText: "Next (⌃⌘→)",
-                action: musicManager.nextTrack
-            )
-        }
-    }
-
-    // MARK: - Precision Progress Rail
+    // MARK: - Precision Glowing Progress Rail
 
     private var progressRail: some View {
         TimelineView(.animation(minimumInterval: musicManager.playbackState.isPlaying ? 0.25 : 1.0)) { timeline in
             let elapsed = displayedElapsedTime(at: timeline.date)
+            let duration = musicManager.playbackState.duration
             let fraction = progressFraction(for: elapsed)
-            let barHeight: CGFloat = isHoveringTrack ? 4.5 : 3.0
+            let barHeight: CGFloat = isHoveringTrack ? 5.0 : 3.4
 
-            VStack(spacing: 5) {
+            HStack(spacing: 8) {
+                Text(formatTime(elapsed))
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.white.opacity(0.50))
+                    .frame(minWidth: 30, alignment: .leading)
+
                 GeometryReader { geo in
                     let filledWidth = max(0, geo.size.width * fraction)
                     ZStack(alignment: .leading) {
                         Capsule()
-                            .fill(Color.white.opacity(0.14))
+                            .fill(Color.white.opacity(0.15))
                             .frame(height: barHeight)
 
                         Capsule()
                             .fill(
                                 LinearGradient(
                                     colors: musicManager.hasArtworkGradient
-                                        ? [leadAccent.opacity(0.85), Color.white.opacity(0.95)]
-                                        : [Color.white.opacity(0.75), Color.white.opacity(0.98)],
+                                        ? [leadAccent.opacity(0.90), Color.white.opacity(0.98)]
+                                        : [Color.white.opacity(0.75), Color.white],
                                     startPoint: .leading,
                                     endPoint: .trailing
                                 )
                             )
                             .frame(width: filledWidth, height: barHeight)
-                            .shadow(color: leadAccent.opacity(0.45), radius: 4)
+                            .shadow(color: leadAccent.opacity(0.55), radius: 5)
+
+                        if isHoveringTrack && duration > 0 {
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 9, height: 9)
+                                .shadow(color: leadAccent.opacity(0.8), radius: 4)
+                                .offset(x: max(0, min(geo.size.width - 9, filledWidth - 4.5)))
+                        }
                     }
                     .frame(maxHeight: .infinity, alignment: .center)
                 }
-                .frame(height: 8)
+                .frame(height: 11)
                 .contentShape(Rectangle())
                 .onHover { hovering in
                     withAnimation(.easeOut(duration: 0.15)) { isHoveringTrack = hovering }
                 }
 
-                HStack {
-                    Text(formatTime(elapsed))
-                    Spacer()
-                    Text(formatTime(musicManager.playbackState.duration))
-                }
-                .font(.system(size: 10, weight: .medium, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(Color.white.opacity(0.42))
+                Text(duration > 0 ? "-\(formatTime(max(0, duration - elapsed)))" : "0:00")
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.white.opacity(0.44))
+                    .frame(minWidth: 34, alignment: .trailing)
             }
         }
     }

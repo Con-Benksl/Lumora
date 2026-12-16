@@ -2,7 +2,7 @@
 //  NotchView.swift
 //  Lumora
 //
-//  Obsidian Liquid Glass Dynamic Island main view.
+//  Flagship Obsidian Liquid Glass Dynamic Island main view.
 //
 
 import AppKit
@@ -90,7 +90,7 @@ struct NotchView: View {
     }
 
     private var expansionWidth: CGFloat {
-        let wings = 2 * max(20, closedNotchSize.height - 6) + 18
+        let wings = 2 * max(22, closedNotchSize.height - 4) + 20
         if showMusicActivity { return wings }
         if hasPendingPermission { return wings + 16 }
         if isAnyProcessing || hasWaitingForInput { return wings }
@@ -221,7 +221,7 @@ struct NotchView: View {
             alignment: .top
         )
         .padding(.horizontal, 14)
-        .padding(.bottom, viewModel.status == .opened ? 14 : 0)
+        .padding(.bottom, viewModel.status == .opened ? 15 : 0)
         .frame(width: notchSize.width, height: notchSize.height, alignment: .top)
         .background(PanelPresentationReader(presentation: viewModel.panelPresentation).allowsHitTesting(false))
         .background {
@@ -245,9 +245,13 @@ struct NotchView: View {
             }
         }
         .shadow(
-            color: viewModel.status == .opened ? Color.black.opacity(0.46) : (isHovering ? Color.black.opacity(0.28) : .clear),
-            radius: viewModel.status == .opened ? 24 : 6,
-            y: viewModel.status == .opened ? 10 : 2
+            color: viewModel.status == .opened ? Color.black.opacity(0.50) : (isHovering ? Color.black.opacity(0.30) : .clear),
+            radius: viewModel.status == .opened ? 28 : 8,
+            y: viewModel.status == .opened ? 12 : 3
+        )
+        .scaleEffect(
+            viewModel.status != .opened && isHovering && !reduceMotion ? 1.015 : 1.0,
+            anchor: .top
         )
         .animation(reduceMotion ? nil : (viewModel.status == .opened ? .panelOpen : .panelClose), value: viewModel.status)
         .animation(reduceMotion ? nil : .notchMorph, value: notchSize)
@@ -277,18 +281,34 @@ struct NotchView: View {
                 HStack(spacing: 6) {
                     Circle()
                         .fill(headerStatusColor)
-                        .frame(width: 6, height: 6)
-                        .shadow(color: headerStatusColor.opacity(0.65), radius: 4)
+                        .frame(width: 6.5, height: 6.5)
+                        .shadow(color: headerStatusColor.opacity(0.75), radius: 4)
 
                     Text("Lumora")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .tracking(0.4)
-                        .foregroundStyle(Color.white.opacity(0.62))
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .tracking(0.3)
+                        .foregroundStyle(Color.white.opacity(0.78))
+
+                    Text(headerBadgeText)
+                        .font(.system(size: 9, weight: .bold))
+                        .tracking(0.7)
+                        .foregroundStyle(headerStatusColor.opacity(0.95))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(headerStatusColor.opacity(0.14), in: Capsule())
                 }
 
                 Spacer()
 
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    GlassCircleButton(
+                        systemName: "sparkles",
+                        size: 22,
+                        iconSize: 9.5,
+                        helpText: "Switch Material (\(appearanceStyle.displayName))",
+                        action: cycleAppearanceStyle
+                    )
+
                     GlassCircleButton(
                         systemName: "gearshape.fill",
                         size: 22,
@@ -314,6 +334,22 @@ struct NotchView: View {
                 .opacity(isBouncing && !reduceMotion ? 0.65 : 1)
                 .transition(.panelCompact(reduceMotion: reduceMotion))
         }
+    }
+
+    private func cycleAppearanceStyle() {
+        let all = NotchAppearanceStyle.availableCases
+        guard let idx = all.firstIndex(of: appearanceStyle) else { return }
+        let next = all[(idx + 1) % all.count]
+        withAnimation(.easeInOut(duration: 0.28)) {
+            appearanceStyleRaw = next.rawValue
+        }
+    }
+
+    private var headerBadgeText: String {
+        if hasPendingPermission { return "APPROVE" }
+        if isAnyProcessing { return "ACTIVE" }
+        if musicManager.playbackState.isPlaying { return "LIVE" }
+        return appearanceStyle == .liquidGlass ? "GLASS" : (appearanceStyle == .adaptiveArtwork ? "ART" : "OLED")
     }
 
     private var closedAgentWings: some View {
@@ -373,7 +409,7 @@ struct NotchView: View {
         if hasPendingPermission { return ObsidianTheme.amber }
         if isAnyProcessing { return ObsidianTheme.providerTint(activeProcessingProviders.first ?? .claude) }
         if musicManager.playbackState.isPlaying { return accentColors.first ?? ObsidianTheme.emerald }
-        return Color.white.opacity(0.32)
+        return ObsidianTheme.sky
     }
 
     // MARK: - Expanded Body
@@ -400,7 +436,7 @@ struct NotchView: View {
                     TelemetryBarView(monitor: performanceMonitor)
                 }
             }
-            .padding(.top, 4)
+            .padding(.top, 5)
 
         case .inspect(let session):
             SessionInspectorView(
@@ -408,7 +444,7 @@ struct NotchView: View {
                 sessionMonitor: sessionMonitor,
                 viewModel: viewModel
             )
-            .padding(.top, 4)
+            .padding(.top, 5)
         }
     }
 
