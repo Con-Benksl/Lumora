@@ -230,7 +230,9 @@ private struct AppearanceSettingsTab: View {
                             .font(.system(size: 12.5, weight: .medium))
                         Spacer()
                         if accessibilityGranted {
-                            Text("Granted")
+                            Text(menuBarOrganizer.isYieldingToSystem
+                                 ? "Granted · Avoiding (\(menuBarOrganizer.trackedItemCount) items)"
+                                 : "Granted · \(menuBarOrganizer.trackedItemCount) items")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(ObsidianTheme.emerald)
                         } else {

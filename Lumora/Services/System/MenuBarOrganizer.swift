@@ -19,6 +19,7 @@ final class MenuBarOrganizer: ObservableObject {
     /// Lumora smoothly tucks its closed wings back to the physical notch width instead of hiding.
     @Published private(set) var isYieldingToSystem = false
     @Published private(set) var needsAccessibility = false
+    @Published private(set) var trackedItemCount = 0
 
     var usesSystemMenuBar: Bool { true }
 
@@ -60,6 +61,7 @@ final class MenuBarOrganizer: ObservableObject {
         systemMonitor.start { [weak self] frames, trusted in
             guard let self, self.isEnabled else { return }
             self.systemItemFrames = frames
+            self.trackedItemCount = frames?.count ?? 0
             self.needsAccessibility = !trusted
             self.updateSystemAvoidance()
         }
