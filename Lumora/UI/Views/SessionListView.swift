@@ -5,6 +5,7 @@
 //  Borderless AI Agent pulse rows (vertical for Gemini Plasma, compact column for Prism Ribbon).
 //
 
+import AppKit
 import SwiftUI
 
 struct SessionListView: View {
@@ -50,7 +51,7 @@ struct SessionListView: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.68))
                     if !hasMusicVisible {
-                        Text("· Claude · Codex · Cursor · OpenCode")
+                        Text("· \(activeAgentSummary(limit: 4))")
                             .font(.system(size: 11))
                             .foregroundStyle(Color.white.opacity(0.36))
                             .lineLimit(1)
@@ -165,7 +166,7 @@ struct SessionListView: View {
                 Text("Standby · Listening")
                     .font(.system(size: 11))
                     .foregroundStyle(Color.white.opacity(0.45))
-                Text("Claude · Codex · Cursor")
+                Text(activeAgentSummary(limit: 3))
                     .font(.system(size: 10))
                     .foregroundStyle(Color.white.opacity(0.32))
                     .lineLimit(1)
@@ -190,7 +191,22 @@ struct SessionListView: View {
         }
     }
 
+    private func activeAgentSummary(limit: Int) -> String {
+        let installed = SessionProvider.allCases.filter {
+            ExtendedAgentHookInstaller.isInstalled(for: $0)
+        }
+        let list = installed.isEmpty ? [.antigravity, .claude, .codex, .cursor] : installed
+        let head = list.prefix(limit).map(\.displayName).joined(separator: " · ")
+        let extra = list.count - limit
+        return extra > 0 ? "\(head) +\(extra)" : head
+    }
+
     private func focusSession(_ session: SessionState) {
+        if let appName = session.provider.macOSAppName,
+           let running = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == appName }) {
+            running.activate()
+            return
+        }
         Task {
             if let pid = session.pid {
                 _ = await YabaiController.shared.focusWindow(forClaudePid: pid)

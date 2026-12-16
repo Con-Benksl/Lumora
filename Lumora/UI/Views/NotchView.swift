@@ -427,10 +427,16 @@ struct NotchView: View {
 
     private func activityType(for provider: SessionProvider) -> NotchActivityType {
         switch provider {
-        case .claude: return .claude
-        case .codex: return .codex
-        case .opencode: return .opencode
-        case .cursor: return .cursor
+        case .antigravity: return .antigravity
+        case .claude:      return .claude
+        case .codex:       return .codex
+        case .cursor:      return .cursor
+        case .copilot:     return .copilot
+        case .pi:          return .pi
+        case .opencode:    return .opencode
+        case .gemini:      return .gemini
+        case .windsurf:    return .windsurf
+        case .droid:       return .droid
         }
     }
 

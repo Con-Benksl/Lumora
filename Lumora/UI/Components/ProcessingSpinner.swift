@@ -12,16 +12,7 @@ enum SessionLoadingStyle {
     static let frameDuration: TimeInterval = 0.15
 
     static func tint(for provider: SessionProvider) -> Color {
-        switch provider {
-        case .claude:
-            return Color(red: 0.85, green: 0.47, blue: 0.34)
-        case .codex:
-            return Color(red: 0.35, green: 0.62, blue: 0.96)
-        case .opencode:
-            return Color(red: 0.40, green: 0.80, blue: 0.40)
-        case .cursor:
-            return Color(red: 0.70, green: 0.70, blue: 0.68)
-        }
+        ObsidianTheme.providerTint(provider)
     }
 }
 

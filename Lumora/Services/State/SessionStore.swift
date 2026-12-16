@@ -93,7 +93,7 @@ actor SessionStore {
         }
     }
 
-    // MARK: - Claude
+    // MARK: - Unified Hook Provider Handler (Claude + Antigravity / Copilot / Pi / Gemini / Windsurf / Droid)
 
     private func handleClaude(_ hook: HookEvent) async {
         if hook.event == "SessionEnd" || hook.status == "ended" {
@@ -102,10 +102,11 @@ actor SessionStore {
             return
         }
 
+        let provider = hook.provider.flatMap { SessionProvider(rawValue: $0.lowercased()) } ?? .claude
         let isNew = sessions[hook.sessionId] == nil
         var s = sessions[hook.sessionId] ?? SessionState(
             sessionId: hook.sessionId,
-            provider: .claude,
+            provider: provider,
             cwd: hook.cwd,
             pid: hook.pid,
             tty: hook.tty,
@@ -120,15 +121,14 @@ actor SessionStore {
 
         if let tool = hook.tool {
             s.conversationInfo.lastToolName = tool
-            if let summary = PermissionContext(
+            let summary = PermissionContext(
                 toolUseId: hook.toolUseId ?? "", toolName: tool, toolInput: hook.toolInput, receivedAt: Date()
-            ).formattedInput {
-                s.conversationInfo.lastMessage = summary
-                s.conversationInfo.lastMessageRole = "tool"
-                appendTurn(&s, role: .tool, title: ToolKind.displayName(tool), text: summary)
-            }
+            ).formattedInput ?? hook.message ?? "Running \(ToolKind.displayName(tool))"
+            s.conversationInfo.lastMessage = String(summary.prefix(160))
+            s.conversationInfo.lastMessageRole = "tool"
+            appendTurn(&s, role: .tool, title: ToolKind.displayName(tool), text: summary)
         } else if let msg = hook.message, !msg.isEmpty {
-            let role: PreviewTurn.Role = hook.event == "UserPromptSubmit" ? .user : .assistant
+            let role: PreviewTurn.Role = (hook.event == "UserPromptSubmit" || hook.event == "PreInvocation" || hook.event == "BeforeAgent" || hook.event == "userPromptSubmitted") ? .user : .assistant
             s.conversationInfo.lastMessage = String(msg.prefix(160))
             s.conversationInfo.lastMessageRole = role.rawValue
             if role == .user {
@@ -138,9 +138,10 @@ actor SessionStore {
             appendTurn(&s, role: role, title: nil, text: msg)
         }
 
-        if hook.event == "Stop" {
+        if hook.event == "Stop" || hook.status == "waiting_for_input" {
             HookSocketServer.shared.cancelPendingPermissions(sessionId: hook.sessionId)
             if prevPhase == .processing || prevPhase == .compacting {
+                s.completionNotificationAt = Date()
                 completionSubject.send(SessionCompletionNotification(session: s))
             }
         } else if hook.event == "PostToolUse", let id = hook.toolUseId {
@@ -160,7 +161,7 @@ actor SessionStore {
             }
         }
 
-        if hook.event == "Stop" || hook.event == "UserPromptSubmit" || isNew {
+        if provider == .claude, (hook.event == "Stop" || hook.event == "UserPromptSubmit" || isNew) {
             let sid = hook.sessionId
             let cwd = hook.cwd
             let parsed = ConversationParser.parse(sessionId: sid, cwd: cwd)

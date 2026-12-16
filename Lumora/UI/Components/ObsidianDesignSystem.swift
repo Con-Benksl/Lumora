@@ -41,10 +41,16 @@ enum ObsidianTheme {
 
     static func providerTint(_ provider: SessionProvider) -> Color {
         switch provider {
-        case .claude: return Color(red: 0.96, green: 0.56, blue: 0.38)
-        case .codex: return geminiBlue
-        case .opencode: return emerald
-        case .cursor: return geminiViolet
+        case .antigravity: return geminiPink
+        case .claude:      return Color(red: 0.96, green: 0.56, blue: 0.38)
+        case .codex:       return geminiBlue
+        case .cursor:      return geminiViolet
+        case .copilot:     return Color(red: 0.48, green: 0.72, blue: 1.00)
+        case .pi:          return amber
+        case .opencode:    return emerald
+        case .gemini:      return geminiCyan
+        case .windsurf:    return Color(red: 0.16, green: 0.86, blue: 0.78)
+        case .droid:       return Color(red: 0.98, green: 0.45, blue: 0.25)
         }
     }
 

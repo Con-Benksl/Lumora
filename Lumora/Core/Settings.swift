@@ -79,6 +79,12 @@ enum AppSettings {
     nonisolated static let codexHooksEnabledKey = "codexHooksEnabled"
     nonisolated static let opencodeHooksEnabledKey = "opencodeHooksEnabled"
     nonisolated static let cursorHooksEnabledKey = "cursorHooksEnabled"
+    nonisolated static let antigravityHooksEnabledKey = "antigravityHooksEnabled"
+    nonisolated static let copilotHooksEnabledKey = "copilotHooksEnabled"
+    nonisolated static let piHooksEnabledKey = "piHooksEnabled"
+    nonisolated static let geminiHooksEnabledKey = "geminiHooksEnabled"
+    nonisolated static let windsurfHooksEnabledKey = "windsurfHooksEnabled"
+    nonisolated static let droidHooksEnabledKey = "droidHooksEnabled"
     nonisolated static let debugLogEnabledKey = "debugLogEnabled"
 
     nonisolated static func registerDefaults() {
@@ -92,6 +98,12 @@ enum AppSettings {
             codexHooksEnabledKey: true,
             opencodeHooksEnabledKey: false,
             cursorHooksEnabledKey: true,
+            antigravityHooksEnabledKey: true,
+            copilotHooksEnabledKey: true,
+            piHooksEnabledKey: true,
+            geminiHooksEnabledKey: true,
+            windsurfHooksEnabledKey: true,
+            droidHooksEnabledKey: true,
             debugLogEnabledKey: false,
         ])
     }
@@ -137,6 +149,29 @@ enum AppSettings {
     nonisolated static var cursorHooksEnabled: Bool {
         get { defaults.bool(forKey: cursorHooksEnabledKey) }
         set { defaults.set(newValue, forKey: cursorHooksEnabledKey) }
+    }
+
+    nonisolated static func hooksEnabledKey(for provider: SessionProvider) -> String {
+        switch provider {
+        case .claude: return claudeHooksEnabledKey
+        case .codex: return codexHooksEnabledKey
+        case .opencode: return opencodeHooksEnabledKey
+        case .cursor: return cursorHooksEnabledKey
+        case .antigravity: return antigravityHooksEnabledKey
+        case .copilot: return copilotHooksEnabledKey
+        case .pi: return piHooksEnabledKey
+        case .gemini: return geminiHooksEnabledKey
+        case .windsurf: return windsurfHooksEnabledKey
+        case .droid: return droidHooksEnabledKey
+        }
+    }
+
+    nonisolated static func isHooksEnabled(for provider: SessionProvider) -> Bool {
+        defaults.bool(forKey: hooksEnabledKey(for: provider))
+    }
+
+    nonisolated static func setHooksEnabled(_ enabled: Bool, for provider: SessionProvider) {
+        defaults.set(enabled, forKey: hooksEnabledKey(for: provider))
     }
 
     nonisolated static var debugLogEnabled: Bool {

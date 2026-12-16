@@ -8,57 +8,77 @@
 import Foundation
 
 enum SessionProvider: String, Codable, Equatable, Sendable, CaseIterable {
+    case antigravity
     case claude
     case codex
-    case opencode
     case cursor
+    case copilot
+    case pi
+    case opencode
+    case gemini
+    case windsurf
+    case droid
 
     var displayName: String {
         switch self {
+        case .antigravity: return "Antigravity"
         case .claude: return "Claude Code"
         case .codex: return "Codex"
-        case .opencode: return "OpenCode"
         case .cursor: return "Cursor"
+        case .copilot: return "GitHub Copilot"
+        case .pi: return "Pi Agent"
+        case .opencode: return "OpenCode"
+        case .gemini: return "Gemini CLI"
+        case .windsurf: return "Windsurf"
+        case .droid: return "Factory Droid"
         }
     }
 
     var systemImage: String {
         switch self {
+        case .antigravity: return "sparkles"
         case .claude: return "circle.hexagongrid"
         case .codex: return "chevron.left.forwardslash.chevron.right"
-        case .opencode: return "terminal"
         case .cursor: return "cube"
+        case .copilot: return "paperplane.fill"
+        case .pi: return "function"
+        case .opencode: return "terminal"
+        case .gemini: return "sparkle"
+        case .windsurf: return "wind"
+        case .droid: return "cpu"
         }
     }
 
     var defaultDirectoryName: String {
         switch self {
+        case .antigravity: return ".gemini/config"
         case .claude: return ".claude"
         case .codex: return ".codex"
-        case .opencode: return ".config/opencode"
         case .cursor: return ".cursor"
+        case .copilot: return ".copilot"
+        case .pi: return ".pi/agent"
+        case .opencode: return ".config/opencode"
+        case .gemini: return ".gemini"
+        case .windsurf: return ".codeium/windsurf"
+        case .droid: return ".factory"
         }
     }
 
-    /// Whether the hook path should create real-time chatItem placeholders
-    /// (PreToolUse → running toolCall, PostToolUse → status update).
-    ///
-    /// - **`false`** (append-order providers: Claude, Codex): the adapter's
-    ///   JSONL/transcript sync is the authoritative source. Hook placeholders
-    ///   would have `Date()` timestamps that break the append-only ordering
-    ///   guarantee (e.g. a Question placeholder appearing before its thinking
-    ///   bubble). The adapter creates items with correct `message.timestamp`
-    ///   in source order — no placeholder needed.
-    /// - **`true`** (event-driven providers: OpenCode, Cursor): events arrive
-    ///   out-of-order; real-time placeholders give the user live feedback
-    ///   while the sorter handles final ordering.
-    ///
-    /// When adding a new provider, set this based on the data source:
-    /// append-only + monotonic → `false`; out-of-order event stream → `true`.
+    /// Optional macOS app name to bring forward when focusing a GUI-hosted agent session.
+    var macOSAppName: String? {
+        switch self {
+        case .antigravity: return "Antigravity"
+        case .cursor: return "Cursor"
+        case .windsurf: return "Windsurf"
+        case .copilot: return "GitHub Copilot"
+        default: return nil
+        }
+    }
+
     var needsHookPlaceholders: Bool {
         switch self {
         case .claude, .codex: return false
-        case .opencode, .cursor: return true
+        default: return true
         }
     }
 }

@@ -336,40 +336,55 @@ private struct AppearanceSettingsTab: View {
 // MARK: - AI Agents Tab
 
 private struct AgentsSettingsTab: View {
-    @AppStorage(AppSettings.claudeHooksEnabledKey) private var claudeEnabled = true
-    @AppStorage(AppSettings.codexHooksEnabledKey) private var codexEnabled = true
-    @AppStorage(AppSettings.opencodeHooksEnabledKey) private var opencodeEnabled = false
-    @AppStorage(AppSettings.cursorHooksEnabledKey) private var cursorEnabled = true
     @State private var refreshToken = UUID()
+
+    private var sortedProviders: [SessionProvider] {
+        SessionProvider.allCases.sorted { a, b in
+            let ia = AgentPathsResolver.isInstalled(a) ? 0 : 1
+            let ib = AgentPathsResolver.isInstalled(b) ? 0 : 1
+            if ia != ib { return ia < ib }
+            return false
+        }
+    }
+
+    private var connectedCount: Int {
+        SessionProvider.allCases.filter { ExtendedAgentHookInstaller.isInstalled(for: $0) }.count
+    }
+
+    private var detectedCount: Int {
+        SessionProvider.allCases.filter { AgentPathsResolver.isInstalled($0) }.count
+    }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 10) {
-                agentRow(.claude, enabled: $claudeEnabled, hookInstalled: HookInstaller.isInstalled()) {
-                    $0 ? HookInstaller.installIfNeeded() : HookInstaller.uninstall()
+                HStack {
+                    Text("SUPPORTED AGENTS (\(SessionProvider.allCases.count))")
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(1.0)
+                        .foregroundStyle(Color.white.opacity(0.45))
+
+                    Spacer()
+
+                    Text("\(connectedCount) Active · \(detectedCount) Detected")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(connectedCount > 0 ? ObsidianTheme.emerald : Color.white.opacity(0.45))
                 }
-                agentRow(.codex, enabled: $codexEnabled, hookInstalled: CodexHookInstaller.isInstalled()) {
-                    $0 ? CodexHookInstaller.installIfNeeded() : CodexHookInstaller.uninstall()
-                }
-                agentRow(.cursor, enabled: $cursorEnabled, hookInstalled: CursorHookInstaller.isInstalled()) {
-                    $0 ? CursorHookInstaller.installIfNeeded() : CursorHookInstaller.uninstall()
-                }
-                agentRow(.opencode, enabled: $opencodeEnabled, hookInstalled: OpencodeHookInstaller.isInstalled()) {
-                    $0 ? OpencodeHookInstaller.installIfNeeded() : OpencodeHookInstaller.uninstall()
+                .padding(.horizontal, 2)
+
+                ForEach(sortedProviders, id: \.self) { provider in
+                    agentRow(provider)
                 }
             }
             .id(refreshToken)
         }
     }
 
-    private func agentRow(
-        _ provider: SessionProvider,
-        enabled: Binding<Bool>,
-        hookInstalled: Bool,
-        onToggle: @escaping (Bool) -> Void
-    ) -> some View {
+    private func agentRow(_ provider: SessionProvider) -> some View {
         let tint = ObsidianTheme.providerTint(provider)
         let appInstalled = AgentPathsResolver.isInstalled(provider)
+        let hookInstalled = ExtendedAgentHookInstaller.isInstalled(for: provider)
+        let enabled = AppSettings.isHooksEnabled(for: provider)
 
         return HStack(spacing: 12) {
             ZStack {
@@ -385,12 +400,12 @@ private struct AgentsSettingsTab: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
 
-                    Text(appInstalled ? (hookInstalled ? "Hook Active" : "Detected") : "Not Installed")
+                    Text(hookInstalled ? "Hook Active" : (appInstalled ? "Detected" : "Not Installed"))
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(hookInstalled ? ObsidianTheme.emerald : Color.white.opacity(0.45))
+                        .foregroundStyle(hookInstalled ? ObsidianTheme.emerald : (appInstalled ? ObsidianTheme.sky : Color.white.opacity(0.42)))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background((hookInstalled ? ObsidianTheme.emerald : Color.white).opacity(0.12), in: Capsule())
+                        .background((hookInstalled ? ObsidianTheme.emerald : (appInstalled ? ObsidianTheme.sky : Color.white)).opacity(0.12), in: Capsule())
                 }
 
                 Text(AgentPathsResolver.displayPath(for: provider))
@@ -401,10 +416,14 @@ private struct AgentsSettingsTab: View {
             Spacer()
 
             Toggle("", isOn: Binding(
-                get: { enabled.wrappedValue },
+                get: { enabled },
                 set: { newVal in
-                    enabled.wrappedValue = newVal
-                    onToggle(newVal)
+                    AppSettings.setHooksEnabled(newVal, for: provider)
+                    if newVal {
+                        ExtendedAgentHookInstaller.installIfNeeded(for: provider)
+                    } else {
+                        ExtendedAgentHookInstaller.uninstall(for: provider)
+                    }
                     refreshToken = UUID()
                 }
             ))
@@ -413,7 +432,7 @@ private struct AgentsSettingsTab: View {
             .controlSize(.small)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.vertical, 10)
         .obsidianCard(cornerRadius: 14)
     }
 }

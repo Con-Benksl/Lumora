@@ -12,10 +12,16 @@ import SwiftUI
 
 /// Types of activities that can be shown in the notch
 enum NotchActivityType: Equatable {
+    case antigravity
     case claude      // Claude is processing
     case codex       // Codex is processing
-    case opencode    // OpenCode is processing
     case cursor      // Cursor is processing
+    case copilot
+    case pi
+    case opencode    // OpenCode is processing
+    case gemini
+    case windsurf
+    case droid
     case none
 }
 

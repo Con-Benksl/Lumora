@@ -16,18 +16,30 @@ struct AgentIcon: View {
 
     var body: some View {
         switch provider {
+        case .antigravity:
+            GeminiSparkleIcon(size: size, animate: animate)
         case .claude:
             ClaudeCrabIcon(size: size, color: color, animateLegs: animate)
         case .codex:
             ChatGPTLogoIcon(size: size, color: color, isAnimating: animate)
         case .opencode:
-            // Use the brand ring (not the generic `terminal` SF
-            // Symbol) so all four providers are visually
-            // distinguishable in the activity row. The ring
-            // opacity-pulses when `animate` is true.
             OpenCodeLogoIcon(size: size, color: color, isAnimating: animate)
         case .cursor:
             CursorLogoIcon(size: size, color: color, isAnimating: animate)
+        case .pi:
+            Text("π")
+                .font(.system(size: size * 0.95, weight: .bold, design: .serif))
+                .foregroundStyle(color)
+                .frame(width: size, height: size)
+        case .gemini:
+            GeminiSparkleShape()
+                .fill(color)
+                .frame(width: size * 0.9, height: size * 0.9)
+        case .copilot, .windsurf, .droid:
+            Image(systemName: provider.systemImage)
+                .font(.system(size: size * 0.82, weight: .semibold))
+                .foregroundStyle(color)
+                .frame(width: size, height: size)
         }
     }
 }

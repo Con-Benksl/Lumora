@@ -39,6 +39,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             if AppSettings.codexHooksEnabled { CodexHookInstaller.installIfNeeded() }
             if AppSettings.opencodeHooksEnabled { OpencodeHookInstaller.installIfNeeded() }
             if AppSettings.cursorHooksEnabled { CursorHookInstaller.installIfNeeded() }
+            ExtendedAgentHookInstaller.installEnabledIfNeeded()
         }
 
         NSApplication.shared.setActivationPolicy(.accessory)

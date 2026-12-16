@@ -12,6 +12,7 @@ import os.log
 private let logger = Logger(subsystem: "com.conbenksl.lumora", category: "Hooks")
 
 struct HookEvent: Codable, Sendable {
+    let provider: String?
     let sessionId: String
     let cwd: String
     let event: String
@@ -25,6 +26,7 @@ struct HookEvent: Codable, Sendable {
     let message: String?
 
     enum CodingKeys: String, CodingKey {
+        case provider
         case sessionId = "session_id"
         case cwd, event, status, pid, tty, tool
         case toolInput = "tool_input"
@@ -298,6 +300,7 @@ final class HookSocketServer: @unchecked Sendable {
             }
 
             let updated = HookEvent(
+                provider: event.provider,
                 sessionId: event.sessionId, cwd: event.cwd, event: event.event,
                 status: event.status, pid: event.pid, tty: event.tty, tool: event.tool,
                 toolInput: event.toolInput, toolUseId: toolUseId,
