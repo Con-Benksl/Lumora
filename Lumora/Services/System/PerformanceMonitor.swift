@@ -350,7 +350,10 @@ final class PerformanceMonitor: ObservableObject {
                     let parts = trimmed.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
                     guard parts.count == 2, let cpu = Double(parts[0]), cpu >= 0.3 else { continue }
                     let rawName = String(parts[1]).trimmingCharacters(in: .whitespaces)
-                    let shortName = URL(fileURLWithPath: rawName).lastPathComponent
+                    var shortName = URL(fileURLWithPath: rawName).lastPathComponent
+                    if let helperRange = shortName.range(of: " Helper") {
+                        shortName = String(shortName[..<helperRange.lowerBound])
+                    }
                     guard shortName != "ps", shortName != "kernel_task" else { continue }
                     grouped[shortName, default: 0] += cpu
                 }

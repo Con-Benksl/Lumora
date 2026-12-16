@@ -88,9 +88,9 @@ final class NotchViewModel: ObservableObject {
         case .telemetry:
             width = min(screenRect.width * 0.45, 540)
             switch telemetryStyle {
-            case .bentoPulse:    height = headerHeight + 186
-            case .segmentedDeck: height = headerHeight + 148
-            case .arcRings:      height = headerHeight + 136
+            case .bentoPulse:    height = headerHeight + 206
+            case .segmentedDeck: height = headerHeight + 170
+            case .arcRings:      height = headerHeight + 148
             }
         case .home:
             // Includes 16pt concave shoulder inset + 20pt breathing margin per side (= 72pt total),
