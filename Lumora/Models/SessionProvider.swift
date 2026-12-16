@@ -68,6 +68,7 @@ enum SessionProvider: String, Codable, Equatable, Sendable, CaseIterable {
     var macOSAppName: String? {
         switch self {
         case .antigravity: return "Antigravity"
+        case .codex: return "ChatGPT"
         case .cursor: return "Cursor"
         case .windsurf: return "Windsurf"
         case .copilot: return "GitHub Copilot"

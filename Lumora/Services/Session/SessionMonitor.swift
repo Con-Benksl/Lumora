@@ -36,9 +36,13 @@ final class SessionMonitor: ObservableObject {
         HookSocketServer.shared.start { event in
             Task { await SessionStore.shared.process(event) }
         }
+        CodexSessionWatcher.shared.start { event in
+            Task { await SessionStore.shared.process(event) }
+        }
     }
 
     func stopMonitoring() {
+        CodexSessionWatcher.shared.stop()
         HookSocketServer.shared.stop()
         Task { await SessionStore.shared.stopPeriodicLivenessCheck() }
     }
