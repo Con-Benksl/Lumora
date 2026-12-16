@@ -1,0 +1,506 @@
+//
+//  SettingsWindow.swift
+//  Lumora
+//
+//  Native macOS Obsidian Liquid Glass Settings window.
+//
+
+import AppKit
+import ApplicationServices
+import ServiceManagement
+import SwiftUI
+
+@MainActor
+final class SettingsWindowController {
+    static let shared = SettingsWindowController()
+    private var window: NSWindow?
+
+    func show() {
+        if window == nil {
+            let panel = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 500, height: 470),
+                styleMask: [.titled, .closable, .fullSizeContentView],
+                backing: .buffered,
+                defer: false
+            )
+            panel.title = "Lumora Settings"
+            panel.titleVisibility = .hidden
+            panel.titlebarAppearsTransparent = true
+            panel.isMovableByWindowBackground = true
+            panel.isReleasedWhenClosed = false
+            panel.backgroundColor = .clear
+            panel.isOpaque = false
+            panel.appearance = NSAppearance(named: .darkAqua)
+            panel.contentView = NSHostingView(rootView: LumoraSettingsView())
+            panel.center()
+            window = panel
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+private enum SettingsTab: String, CaseIterable, Identifiable {
+    case appearance = "Appearance"
+    case agents = "AI Agents"
+    case shortcuts = "Shortcuts"
+
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .appearance: return "sparkles"
+        case .agents: return "cpu"
+        case .shortcuts: return "command"
+        }
+    }
+}
+
+struct LumoraSettingsView: View {
+    @State private var tab: SettingsTab = .appearance
+
+    var body: some View {
+        ZStack {
+            VisualEffectBackdrop()
+                .ignoresSafeArea()
+            ObsidianTheme.obsidianBase.opacity(0.68)
+                .ignoresSafeArea()
+
+            VStack(spacing: 14) {
+                headerBar
+                Group {
+                    switch tab {
+                    case .appearance: AppearanceSettingsTab()
+                    case .agents: AgentsSettingsTab()
+                    case .shortcuts: ShortcutsSettingsTab()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 32)
+            .padding(.bottom, 18)
+        }
+        .frame(width: 500, height: 470)
+        .preferredColorScheme(.dark)
+    }
+
+    private var headerBar: some View {
+        HStack {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkle")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(ObsidianTheme.sky)
+                Text("Lumora")
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+            }
+
+            Spacer()
+
+            HStack(spacing: 4) {
+                ForEach(SettingsTab.allCases) { item in
+                    Button {
+                        withAnimation(.spring(duration: 0.24, bounce: 0.15)) { tab = item }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(item.rawValue)
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundStyle(tab == item ? .white : Color.white.opacity(0.55))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule().fill(tab == item ? Color.white.opacity(0.16) : .clear)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(3)
+            .background(Color.white.opacity(0.06), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6))
+        }
+    }
+}
+
+// MARK: - Appearance Tab
+
+private struct AppearanceSettingsTab: View {
+    @AppStorage(AppSettings.notchAppearanceStyleKey) private var styleRaw = NotchAppearanceStyle.liquidGlass.rawValue
+    @AppStorage(AppSettings.musicEdgeGlowEnabledKey) private var musicGlow = true
+    @AppStorage(AppSettings.vibeGlowEnabledKey) private var vibeGlow = true
+    @AppStorage(AppSettings.performanceMonitorEnabledKey) private var telemetry = true
+    @AppStorage(AppSettings.notificationSoundKey) private var soundRaw = NotificationSound.pop.rawValue
+
+    @ObservedObject private var screenSelector = ScreenSelector.shared
+    @ObservedObject private var menuBarOrganizer = MenuBarOrganizer.shared
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var accessibilityGranted = AXIsProcessTrusted()
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 12) {
+                // Visual Style Cards
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("ISLAND MATERIAL")
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(1.0)
+                        .foregroundStyle(Color.white.opacity(0.45))
+
+                    HStack(spacing: 10) {
+                        ForEach(NotchAppearanceStyle.availableCases) { style in
+                            styleCard(style)
+                        }
+                    }
+                }
+
+                // Toggles Card
+                VStack(spacing: 0) {
+                    toggleRow("Music Aura Edge Glow", icon: "waveform.path.ecg", isOn: $musicGlow)
+                    rowDivider
+                    toggleRow("AI Processing Prism Glow", icon: "sparkles", isOn: $vibeGlow)
+                    rowDivider
+                    toggleRow("System Telemetry Bar", icon: "gauge.with.dots.needle.33percent", isOn: $telemetry)
+                    rowDivider
+                    toggleRow("Launch at Login", icon: "power", isOn: Binding(
+                        get: { launchAtLogin },
+                        set: { enabled in
+                            do {
+                                if enabled { try SMAppService.mainApp.register() }
+                                else { try SMAppService.mainApp.unregister() }
+                                launchAtLogin = enabled
+                            } catch {}
+                        }
+                    ))
+                    if menuBarOrganizer.usesSystemMenuBar {
+                        rowDivider
+                        toggleRow("Auto-Yield to Menu Bar", icon: "menubar.rectangle", isOn: Binding(
+                            get: { menuBarOrganizer.isEnabled },
+                            set: { menuBarOrganizer.setEnabled($0) }
+                        ))
+                    }
+                }
+                .obsidianCard(cornerRadius: 14)
+
+                // Display, Sound & System
+                VStack(spacing: 0) {
+                    HStack {
+                        Label("Notification Sound", systemImage: "speaker.wave.2.fill")
+                            .font(.system(size: 12.5, weight: .medium))
+                        Spacer()
+                        Picker("", selection: $soundRaw) {
+                            ForEach(NotificationSound.allCases) { s in
+                                Text(s.displayName).tag(s.rawValue)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 130)
+                        .onChange(of: soundRaw) { _, val in
+                            if let s = NotificationSound(rawValue: val) { NotificationSoundPlayer.play(s) }
+                        }
+                    }
+                    .padding(.horizontal, 13).padding(.vertical, 9)
+
+                    rowDivider
+
+                    HStack {
+                        Label("Display", systemImage: "display")
+                            .font(.system(size: 12.5, weight: .medium))
+                        Spacer()
+                        Menu {
+                            Button("Automatic") { screenSelector.selectAutomatic() }
+                            Divider()
+                            ForEach(screenSelector.availableScreens, id: \.self) { screen in
+                                Button(screen.localizedName) { screenSelector.selectScreen(screen) }
+                            }
+                        } label: {
+                            Text(screenSelector.selectionMode == .automatic ? "Automatic" : (screenSelector.selectedScreen?.localizedName ?? "Automatic"))
+                                .font(.system(size: 12))
+                        }
+                        .frame(width: 130)
+                    }
+                    .padding(.horizontal, 13).padding(.vertical, 9)
+
+                    rowDivider
+
+                    HStack {
+                        Label("Accessibility", systemImage: "hand.raised.fill")
+                            .font(.system(size: 12.5, weight: .medium))
+                        Spacer()
+                        if accessibilityGranted {
+                            Text("Granted")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(ObsidianTheme.emerald)
+                        } else {
+                            Button("Open Settings") {
+                                menuBarOrganizer.openAccessibilitySettings()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(.horizontal, 13).padding(.vertical, 9)
+                }
+                .obsidianCard(cornerRadius: 14)
+
+                HStack {
+                    Spacer()
+                    Button(role: .destructive) {
+                        NSApplication.shared.terminate(nil)
+                    } label: {
+                        Label("Quit Lumora", systemImage: "power")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(ObsidianTheme.coral)
+                }
+            }
+        }
+        .onAppear {
+            screenSelector.refreshScreens()
+            accessibilityGranted = AXIsProcessTrusted()
+        }
+    }
+
+    private func styleCard(_ style: NotchAppearanceStyle) -> some View {
+        let selected = styleRaw == style.rawValue
+        return Button {
+            withAnimation(.spring(duration: 0.25)) { styleRaw = style.rawValue }
+        } label: {
+            VStack(spacing: 8) {
+                ZStack(alignment: .top) {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(red: 0.16, green: 0.20, blue: 0.34), Color(red: 0.08, green: 0.11, blue: 0.18)],
+                                startPoint: .topLeading, endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(height: 54)
+
+                    NotchShape(topCornerRadius: 6, bottomCornerRadius: 12)
+                        .fill(previewFill(for: style))
+                        .overlay(
+                            NotchBottomEdge(topCornerRadius: 6, bottomCornerRadius: 12)
+                                .stroke(Color.white.opacity(style == .pureBlack ? 0.18 : 0.32), lineWidth: 0.8)
+                        )
+                        .frame(width: 96, height: 34)
+                }
+
+                Text(style.displayName)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(selected ? .white : Color.white.opacity(0.65))
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity)
+            .obsidianCard(cornerRadius: 14, highlighted: selected, tint: selected ? ObsidianTheme.sky : nil)
+        }
+        .buttonStyle(TactileScaleButtonStyle())
+    }
+
+    private func previewFill(for style: NotchAppearanceStyle) -> LinearGradient {
+        switch style {
+        case .liquidGlass:
+            return LinearGradient(colors: [Color(red: 0.09, green: 0.12, blue: 0.18).opacity(0.88), Color.black.opacity(0.82)], startPoint: .top, endPoint: .bottom)
+        case .adaptiveArtwork:
+            return LinearGradient(colors: [Color(red: 0.38, green: 0.22, blue: 0.52), Color(red: 0.12, green: 0.16, blue: 0.28)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .pureBlack:
+            return LinearGradient(colors: [Color.black, Color(red: 0.04, green: 0.04, blue: 0.05)], startPoint: .top, endPoint: .bottom)
+        }
+    }
+
+    private func toggleRow(_ title: String, icon: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.9))
+        }
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+    }
+
+    private var rowDivider: some View {
+        Rectangle().fill(Color.white.opacity(0.07)).frame(height: 0.6).padding(.leading, 38)
+    }
+}
+
+// MARK: - AI Agents Tab
+
+private struct AgentsSettingsTab: View {
+    @AppStorage(AppSettings.claudeHooksEnabledKey) private var claudeEnabled = true
+    @AppStorage(AppSettings.codexHooksEnabledKey) private var codexEnabled = true
+    @AppStorage(AppSettings.opencodeHooksEnabledKey) private var opencodeEnabled = false
+    @AppStorage(AppSettings.cursorHooksEnabledKey) private var cursorEnabled = true
+    @State private var refreshToken = UUID()
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 10) {
+                agentRow(.claude, enabled: $claudeEnabled, hookInstalled: HookInstaller.isInstalled()) {
+                    $0 ? HookInstaller.installIfNeeded() : HookInstaller.uninstall()
+                }
+                agentRow(.codex, enabled: $codexEnabled, hookInstalled: CodexHookInstaller.isInstalled()) {
+                    $0 ? CodexHookInstaller.installIfNeeded() : CodexHookInstaller.uninstall()
+                }
+                agentRow(.cursor, enabled: $cursorEnabled, hookInstalled: CursorHookInstaller.isInstalled()) {
+                    $0 ? CursorHookInstaller.installIfNeeded() : CursorHookInstaller.uninstall()
+                }
+                agentRow(.opencode, enabled: $opencodeEnabled, hookInstalled: OpencodeHookInstaller.isInstalled()) {
+                    $0 ? OpencodeHookInstaller.installIfNeeded() : OpencodeHookInstaller.uninstall()
+                }
+            }
+            .id(refreshToken)
+        }
+    }
+
+    private func agentRow(
+        _ provider: SessionProvider,
+        enabled: Binding<Bool>,
+        hookInstalled: Bool,
+        onToggle: @escaping (Bool) -> Void
+    ) -> some View {
+        let tint = ObsidianTheme.providerTint(provider)
+        let appInstalled = AgentPathsResolver.isInstalled(provider)
+
+        return HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(tint.opacity(0.15))
+                    .frame(width: 34, height: 34)
+                AgentIcon(provider: provider, size: 17, color: tint)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(provider.displayName)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+
+                    Text(appInstalled ? (hookInstalled ? "Hook Active" : "Detected") : "Not Installed")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(hookInstalled ? ObsidianTheme.emerald : Color.white.opacity(0.45))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background((hookInstalled ? ObsidianTheme.emerald : Color.white).opacity(0.12), in: Capsule())
+                }
+
+                Text(AgentPathsResolver.displayPath(for: provider))
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.42))
+            }
+
+            Spacer()
+
+            Toggle("", isOn: Binding(
+                get: { enabled.wrappedValue },
+                set: { newVal in
+                    enabled.wrappedValue = newVal
+                    onToggle(newVal)
+                    refreshToken = UUID()
+                }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .obsidianCard(cornerRadius: 14)
+    }
+}
+
+// MARK: - Shortcuts Tab
+
+private struct ShortcutsSettingsTab: View {
+    @ObservedObject private var store = ShortcutStore.shared
+    @State private var recordingAction: ShortcutAction?
+
+    var body: some View {
+        VStack(spacing: 10) {
+            VStack(spacing: 0) {
+                ForEach(Array(ShortcutAction.allCases.enumerated()), id: \.element) { idx, action in
+                    HStack {
+                        Label(action.displayName, systemImage: action.sfSymbolName)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.9))
+                        Spacer()
+
+                        if recordingAction == action {
+                            Text("Press keys…")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(ObsidianTheme.sky)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(ObsidianTheme.sky.opacity(0.18), in: Capsule())
+                        } else {
+                            Button {
+                                startRecording(action)
+                            } label: {
+                                let label = store.combinations(for: action).first?.displayString ?? "None"
+                                Text(label)
+                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.88))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+
+                    if idx < ShortcutAction.allCases.count - 1 {
+                        Rectangle().fill(Color.white.opacity(0.07)).frame(height: 0.6).padding(.leading, 38)
+                    }
+                }
+            }
+            .obsidianCard(cornerRadius: 14)
+
+            HStack {
+                Spacer()
+                Button("Restore Defaults") {
+                    stopRecording()
+                    store.resetToDefaults()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .shortcutKeyDown)) { note in
+            guard let action = recordingAction, let event = note.object as? NSEvent else { return }
+            let combo = KeyCombination.from(event: event)
+            if combo.keyCode != 53 {
+                store.bindings[action] = [combo]
+                store.save()
+            }
+            stopRecording()
+        }
+        .onDisappear { stopRecording() }
+    }
+
+    private func startRecording(_ action: ShortcutAction) {
+        recordingAction = action
+        ShortcutManager.shared.isRecording = true
+    }
+
+    private func stopRecording() {
+        recordingAction = nil
+        ShortcutManager.shared.isRecording = false
+    }
+}
+
+private struct VisualEffectBackdrop: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .hudWindow
+        v.blendingMode = .behindWindow
+        v.state = .active
+        return v
+    }
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}

@@ -102,7 +102,7 @@ class NotchWindowController: NSWindowController {
         // Let ShortcutManager know the current content type so chat-specific
         // hardcoded scroll keys (↑/↓/⌃F/⌃B) dispatch correctly.
         ShortcutManager.shared.contentTypeProvider = { [weak viewModel] in
-            guard let viewModel, viewModel.status == .opened else { return .instances }
+            guard let viewModel, viewModel.status == .opened else { return .home }
             return viewModel.contentType
         }
 

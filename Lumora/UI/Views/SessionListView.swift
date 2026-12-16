@@ -2,228 +2,144 @@
 //  SessionListView.swift
 //  Lumora
 //
-//  Minimal instances list matching Dynamic Island aesthetic
+//  AI Agent Command Deck with inline approval pills and orbital status badges.
 //
 
-import Combine
 import SwiftUI
 
 struct SessionListView: View {
     @ObservedObject var sessionMonitor: SessionMonitor
     @ObservedObject var viewModel: NotchViewModel
-    @ObservedObject var musicManager: MusicManager
-    @ObservedObject var performanceMonitor: PerformanceMonitor
-    let isPerformanceMonitorEnabled: Bool
-    @AppStorage(AppSettings.musicAbovePerformanceKey) private var musicAbovePerformance: Bool = false
+    let hasMusicVisible: Bool
 
-    @State private var instanceRowHeight: CGFloat = 0
-    @State private var performanceRowHeight: CGFloat = 0
-    @State private var musicCardHeight: CGFloat = 0
-
-    private var showsPerformanceRow: Bool { isPerformanceMonitorEnabled }
-    private var showsMusicCard: Bool { musicManager.isVisible }
-
-    /// Open the music source app (Apple Music / Spotify / etc.) and dismiss
-    /// the notch so the user actually sees the app they just asked for.
-    /// `restorePreviousApp` defaults to `false` because activating the music
-    /// app is the user's intent — we must not yank focus back to wherever
-    /// Lumora stole it from.
-    private func handleOpenMusicSource() {
-        musicManager.openSourceApp()
-        viewModel.notchClose()
+    private var sortedInstances: [SessionState] {
+        sessionMonitor.instances.sorted { a, b in
+            let pa = phasePriority(a.phase), pb = phasePriority(b.phase)
+            if pa != pb { return pa < pb }
+            return (a.lastUserMessageDate ?? a.lastActivity) > (b.lastUserMessageDate ?? b.lastActivity)
+        }
     }
 
-    private var maxInstancesListHeight: CGFloat {
-        InstancesListLayout.maxListHeight(
-            rowHeight: instanceRowHeight
-        )
-    }
-
-    private var resolvedInstancesListMaxHeight: CGFloat? {
-        instanceRowHeight > 0 ? maxInstancesListHeight : nil
-    }
-
-    private var measuredListHeight: CGFloat? {
-        guard instanceRowHeight > 0 else { return nil }
-
-        return InstancesListLayout.listHeight(
-            rowHeight: instanceRowHeight,
-            sessionCount: sortedInstances.count
-        )
-    }
-
-    private var appliedInstancesListHeight: CGFloat? {
-        guard let measuredListHeight else { return nil }
-        return InstancesListLayout.appliedListHeight(
-            contentHeight: measuredListHeight,
-            maxHeight: maxInstancesListHeight
-        )
+    private var activeCount: Int {
+        sessionMonitor.instances.filter { $0.phase.isActive }.count
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            if musicAbovePerformance {
-                if showsMusicCard {
-                    MusicCardView(
-                        musicManager: musicManager,
-                        onOpenSourceApp: handleOpenMusicSource
-                    )
-                    .measureHeight(using: MusicCardHeightKey.self) { musicCardHeight = $0 }
-                }
-
-                if showsPerformanceRow {
-                    PerformanceSummaryRow(monitor: performanceMonitor) {
-                        viewModel.pushTo(.performance(.overview))
-                    }
-                    .measureHeight(using: PerformanceRowHeightKey.self) { performanceRowHeight = $0 }
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            if sortedInstances.isEmpty {
+                compactEmptyPill
             } else {
-                if showsPerformanceRow {
-                    PerformanceSummaryRow(monitor: performanceMonitor) {
-                        viewModel.pushTo(.performance(.overview))
+                sectionHeader
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(spacing: 6) {
+                        ForEach(Array(sortedInstances.enumerated()), id: \.element.stableId) { index, session in
+                            SessionDeckRow(
+                                session: session,
+                                isSelected: index == viewModel.keyboardSelectedIndex,
+                                onInspect: {
+                                    sessionMonitor.refreshPreview(sessionId: session.sessionId)
+                                    viewModel.inspect(session)
+                                },
+                                onFocus: { focusSession(session) },
+                                onApprove: { sessionMonitor.approvePermission(sessionId: session.sessionId) },
+                                onDeny: { sessionMonitor.denyPermission(sessionId: session.sessionId) },
+                                onArchive: { sessionMonitor.archiveSession(sessionId: session.sessionId) }
+                            )
+                        }
                     }
-                    .measureHeight(using: PerformanceRowHeightKey.self) { performanceRowHeight = $0 }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: min(CGFloat(sortedInstances.count) * 66, 210))
+            }
+        }
+        .onReceive(viewModel.$keyboardActivateTrigger) { trigger in
+            guard trigger != nil,
+                  viewModel.keyboardSelectedIndex >= 0,
+                  viewModel.keyboardSelectedIndex < sortedInstances.count else { return }
+            let target = sortedInstances[viewModel.keyboardSelectedIndex]
+            sessionMonitor.refreshPreview(sessionId: target.sessionId)
+            viewModel.inspect(target)
+        }
+    }
 
-                if showsMusicCard {
-                    MusicCardView(
-                        musicManager: musicManager,
-                        onOpenSourceApp: handleOpenMusicSource
-                    )
-                    .measureHeight(using: MusicCardHeightKey.self) { musicCardHeight = $0 }
+    private var sectionHeader: some View {
+        HStack(spacing: 6) {
+            Text("AGENTS")
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(1.1)
+                .foregroundStyle(Color.white.opacity(0.45))
+
+            if activeCount > 0 {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(ObsidianTheme.emerald)
+                        .frame(width: 5, height: 5)
+                    Text("\(activeCount) active")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(ObsidianTheme.emerald.opacity(0.95))
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(ObsidianTheme.emerald.opacity(0.14), in: Capsule())
+            }
+
+            Spacer()
+
+            Text("\(sortedInstances.count)")
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Color.white.opacity(0.35))
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var compactEmptyPill: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: -4) {
+                ForEach(SessionProvider.allCases, id: \.self) { provider in
+                    AgentIcon(provider: provider, size: 11, color: ObsidianTheme.providerTint(provider).opacity(0.75))
+                        .frame(width: 20, height: 20)
+                        .background(ObsidianTheme.obsidianBase.opacity(0.9), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
                 }
             }
 
-            if sessionMonitor.instances.isEmpty {
-                emptyState
-            } else {
-                instancesList
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Ready for AI Agents")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.82))
+                if !hasMusicVisible {
+                    Text("Start Claude Code, Codex, Cursor, or OpenCode")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.white.opacity(0.44))
+                }
             }
+
+            Spacer()
+
+            Text("IDLE")
+                .font(.system(size: 9, weight: .bold))
+                .tracking(0.8)
+                .foregroundStyle(Color.white.opacity(0.36))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Color.white.opacity(0.06), in: Capsule())
         }
-        .onAppear {
-            syncLayoutMetrics()
-        }
-        .onChange(of: musicManager.isVisible) { _, _ in
-            syncLayoutMetrics()
-        }
-        .onChange(of: isPerformanceMonitorEnabled) { _, _ in
-            syncLayoutMetrics()
-        }
-        .onChange(of: musicAbovePerformance) { _, _ in
-            syncLayoutMetrics()
-        }
-        .onChange(of: performanceRowHeight) { _, _ in
-            syncLayoutMetrics()
-        }
-        .onChange(of: musicCardHeight) { _, _ in
-            syncLayoutMetrics()
-        }
-        .onChange(of: instanceRowHeight) { _, _ in
-            syncLayoutMetrics()
-        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, hasMusicVisible ? 9 : 14)
+        .obsidianCard(cornerRadius: 14)
     }
 
-    // MARK: - Empty State
-
-    private var emptyState: some View {
-        VStack(spacing: 0) {
-            Text("No sessions")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(.white.opacity(0.85))
-
-            Text("Run claude in terminal or start a codex session")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(.white.opacity(0.55))
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 220)
-                .padding(.top, 10)
-        }
-        .multilineTextAlignment(.center)
-        .frame(
-            maxWidth: .infinity,
-            minHeight: InstancesListLayout.emptyStateHeight,
-            maxHeight: InstancesListLayout.emptyStateHeight,
-            alignment: .center
-        )
-    }
-
-    // MARK: - Instances List
-
-    /// Priority: active (approval/processing/compacting) > waitingForInput > idle
-    /// Secondary sort: by last user message date (stable - doesn't change when agent responds)
-    /// Note: approval requests stay in their date-based position to avoid layout shift
-    private var sortedInstances: [SessionState] {
-        sessionMonitor.instances.sorted { a, b in
-            let priorityA = phasePriority(a.phase)
-            let priorityB = phasePriority(b.phase)
-            if priorityA != priorityB {
-                return priorityA < priorityB
-            }
-            // Sort by last user message date (more recent first)
-            // Fall back to lastActivity if no user messages yet
-            let dateA = a.lastUserMessageDate ?? a.lastActivity
-            let dateB = b.lastUserMessageDate ?? b.lastActivity
-            return dateA > dateB
-        }
-    }
-
-    /// Lower number = higher priority
-    /// Approval requests share priority with processing to maintain stable ordering
     private func phasePriority(_ phase: SessionPhase) -> Int {
         switch phase {
-        case .waitingForApproval, .waitingForTerminalApproval, .processing, .compacting: return 0
-        case .waitingForInput: return 1
-        case .idle, .ended: return 2
+        case .waitingForApproval, .waitingForTerminalApproval: return 0
+        case .processing, .compacting: return 1
+        case .waitingForInput: return 2
+        case .idle, .ended: return 3
         }
     }
-
-    private var instancesList: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(spacing: 2) {
-                    ForEach(Array(sortedInstances.enumerated()), id: \.element.stableId) { index, session in
-                        InstanceRow(
-                            session: session,
-                            onFocus: { focusSession(session) },
-                            onChat: { openChat(session) },
-                            onArchive: { archiveSession(session) },
-                            onApprove: { approveSession(session) },
-                            onReject: { rejectSession(session) },
-                            isKeyboardSelected: index == viewModel.keyboardSelectedIndex
-                        )
-                        .measureHeight(using: InstanceRowHeightKey.self) {
-                            if index == 0 {
-                                instanceRowHeight = $0
-                            }
-                        }
-                        .id(session.stableId)
-                    }
-                }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: resolvedInstancesListMaxHeight)
-            .onChange(of: viewModel.keyboardSelectedIndex) { _, idx in
-                guard idx < sortedInstances.count else { return }
-                withAnimation(.smooth(duration: 0.2)) {
-                    proxy.scrollTo(sortedInstances[idx].stableId, anchor: .center)
-                }
-            }
-            .onReceive(viewModel.$keyboardActivateTrigger) { trigger in
-                guard trigger != nil,
-                      viewModel.keyboardSelectedIndex >= 0,
-                      viewModel.keyboardSelectedIndex < sortedInstances.count else { return }
-                openChat(sortedInstances[viewModel.keyboardSelectedIndex])
-            }
-        }
-    }
-
-    // MARK: - Actions
 
     private func focusSession(_ session: SessionState) {
-        guard session.isInTmux else { return }
-
         Task {
             if let pid = session.pid {
                 _ = await YabaiController.shared.focusWindow(forClaudePid: pid)
@@ -232,549 +148,195 @@ struct SessionListView: View {
             }
         }
     }
-
-    private func openChat(_ session: SessionState) {
-        viewModel.showChat(for: session)
-    }
-
-    private func approveSession(_ session: SessionState) {
-        sessionMonitor.approvePermission(sessionId: session.sessionId)
-    }
-
-    private func rejectSession(_ session: SessionState) {
-        sessionMonitor.denyPermission(sessionId: session.sessionId, reason: nil)
-    }
-
-    private func archiveSession(_ session: SessionState) {
-        sessionMonitor.archiveSession(sessionId: session.sessionId)
-    }
 }
 
-private enum InstancesListLayout {
-    static let targetVisibleRows: CGFloat = 3.2
-    static let contentSpacing: CGFloat = 6
-    static let listRowSpacing: CGFloat = 2
-    static let emptyStateHeight: CGFloat = 84
+// MARK: - Session Deck Row
 
-    static func maxListHeight(rowHeight: CGFloat) -> CGFloat {
-        listHeight(rowHeight: rowHeight, visibleRows: targetVisibleRows)
-    }
-
-    static func listHeight(rowHeight: CGFloat, sessionCount: Int) -> CGFloat {
-        listHeight(
-            rowHeight: rowHeight,
-            visibleRows: min(CGFloat(max(0, sessionCount)), targetVisibleRows)
-        )
-    }
-
-    static func appliedListHeight(
-        contentHeight: CGFloat,
-        maxHeight: CGFloat
-    ) -> CGFloat {
-        min(max(0, contentHeight), max(0, maxHeight))
-    }
-
-    private static func listHeight(rowHeight: CGFloat, visibleRows: CGFloat) -> CGFloat {
-        let clampedVisibleRows = max(0, visibleRows)
-        let visibleRowsHeight = max(0, rowHeight) * clampedVisibleRows
-        let visibleSpacingCount = max(0, ceil(clampedVisibleRows) - 1)
-        let spacingHeight = listRowSpacing * visibleSpacingCount
-        return visibleRowsHeight + spacingHeight
-    }
-}
-
-private struct InstanceRowHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat { 0 }
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
-private struct MusicCardHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
-private struct PerformanceRowHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
-private struct MeasuredHeightReader<Key: PreferenceKey>: ViewModifier where Key.Value == CGFloat {
-    let onChange: (CGFloat) -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                GeometryReader { proxy in
-                    Color.clear.preference(key: Key.self, value: proxy.size.height)
-                }
-            )
-            .onPreferenceChange(Key.self, perform: onChange)
-    }
-}
-
-private extension View {
-    func measureHeight<Key: PreferenceKey>(
-        using _: Key.Type,
-        _ onChange: @escaping (CGFloat) -> Void
-    ) -> some View where Key.Value == CGFloat {
-        modifier(MeasuredHeightReader<Key>(onChange: onChange))
-    }
-}
-
-private extension SessionListView {
-    func syncLayoutMetrics() {
-        guard viewModel.contentType == .instances else { return }
-
-        // A newly inserted list has no measurements yet. Keep the last known
-        // heights so reopening does not collapse to fallback sizes for one frame.
-        if instanceRowHeight > 0 && abs(viewModel.instancesPageRowHeight - instanceRowHeight) > 0.5 {
-            viewModel.instancesPageRowHeight = instanceRowHeight
-        }
-
-        if performanceRowHeight > 0 && abs(viewModel.instancesPagePerformanceRowHeight - performanceRowHeight) > 0.5 {
-            viewModel.instancesPagePerformanceRowHeight = performanceRowHeight
-        }
-
-        if musicCardHeight > 0 && abs(viewModel.instancesPageMusicCardHeight - musicCardHeight) > 0.5 {
-            viewModel.instancesPageMusicCardHeight = musicCardHeight
-        }
-    }
-}
-
-// MARK: - Instance Row
-
-struct InstanceRow: View {
+private struct SessionDeckRow: View {
     let session: SessionState
+    let isSelected: Bool
+    let onInspect: () -> Void
     let onFocus: () -> Void
-    let onChat: () -> Void
-    let onArchive: () -> Void
     let onApprove: () -> Void
-    let onReject: () -> Void
-    let isKeyboardSelected: Bool
+    let onDeny: () -> Void
+    let onArchive: () -> Void
 
     @State private var isHovered = false
-    @State private var isYabaiAvailable = false
 
-    private var providerTint: Color {
-        SessionLoadingStyle.tint(for: session.provider)
-    }
-
-    private var providerLabelForeground: Color {
-        switch session.provider {
-        case .claude:
-            return Color(red: 0.98, green: 0.82, blue: 0.62)
-        case .codex:
-            return Color(red: 0.80, green: 0.90, blue: 0.98)
-        case .opencode:
-            return Color(red: 0.72, green: 0.95, blue: 0.72)
-        case .cursor:
-            return Color(red: 0.86, green: 0.86, blue: 0.84)
-        }
-    }
-
-    private var providerLabelBackground: Color {
-        switch session.provider {
-        case .claude:
-            return Color(red: 0.85, green: 0.47, blue: 0.34).opacity(0.28)
-        case .codex:
-            return Color(red: 0.50, green: 0.60, blue: 0.66).opacity(0.40)
-        case .opencode:
-            return Color(red: 0.40, green: 0.80, blue: 0.40).opacity(0.28)
-        case .cursor:
-            return Color(red: 0.12, green: 0.12, blue: 0.12).opacity(0.42)
-        }
-    }
-
-    /// Whether we're showing the approval UI
-    private var isWaitingForApproval: Bool {
-        session.phase.isWaitingForApproval
-    }
-
-    private var isWaitingForTerminalApproval: Bool {
-        session.phase.isWaitingForTerminalApproval
-    }
-
-    /// Whether the session is waiting for user input (AskUserQuestion).
-    /// Unified across providers: Claude sends status: "waiting_for_input",
-    /// OpenCode sends PermissionRequest — both resolve to .waitingForInput.
-    private var isWaitingForUserInput: Bool {
-        session.phase.isWaitingForInput && isInteractiveTool
-    }
-
-    /// Whether the pending tool requires interactive input (not just approve/deny)
-    private var isInteractiveTool: Bool {
-        guard let toolName = session.pendingToolName else { return false }
-        return ToolCallItem.kind(of: toolName) == .askUserQuestion
-    }
-
-    /// Status text based on session phase (fallback when no other content)
-    private var phaseStatusText: String {
-        switch session.phase {
-        case .processing:
-            return String(localized: "Processing...")
-        case .compacting:
-            return String(localized: "Compacting...")
-        case .waitingForInput:
-            return String(localized: "Ready")
-        case .waitingForApproval:
-            return String(localized: "Waiting for approval")
-        case .waitingForTerminalApproval:
-            return String(localized: "Approval needed in terminal")
-        case .idle:
-            return String(localized: "Idle")
-        case .ended:
-            return String(localized: "Ended")
-        }
-    }
+    private var tint: Color { ObsidianTheme.providerTint(session.provider) }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            // State indicator on left
-            stateIndicator
-                .frame(width: 14)
+        HStack(spacing: 11) {
+            providerBadge
 
-            // Text content
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(session.displayTitle)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(.white)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.95))
                         .lineLimit(1)
 
                     Text(session.provider.displayName)
                         .font(.system(size: 9, weight: .semibold))
-                        .foregroundColor(providerLabelForeground)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(providerLabelBackground)
-                        .clipShape(Capsule())
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(tint.opacity(0.16), in: Capsule())
 
-                    // Token usage indicator
                     if session.usage.totalTokens > 0 {
                         Text(session.usage.formattedTotal)
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundColor(.white.opacity(0.3))
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(Color.white.opacity(0.38))
                     }
                 }
 
-                // Show tool call when waiting for approval/input, otherwise last activity
-                if (isWaitingForApproval || isWaitingForTerminalApproval || isWaitingForUserInput),
-                   let toolName = session.pendingToolName {
-                    // Show tool name in amber + input on same line
-                    HStack(spacing: 4) {
-                        Text(MCPToolFormatter.formatToolName(toolName))
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundColor(TerminalColors.amber.opacity(0.9))
-                        if isInteractiveTool {
-                            Text("Needs your input")
-                                .font(.system(size: 11))
-                                .foregroundColor(.white.opacity(0.5))
-                                .lineLimit(1)
-                        } else if let input = session.pendingToolInput {
-                            Text(input)
-                                .font(.system(size: 11))
-                                .foregroundColor(.white.opacity(0.5))
-                                .lineLimit(1)
-                        }
-                    }
-                } else if let role = session.lastMessageRole {
-                    switch role {
-                    case "tool":
-                        // Tool call - show tool name + input
-                        HStack(spacing: 4) {
-                            if let toolName = session.lastToolName {
-                                Text(MCPToolFormatter.formatToolName(toolName))
-                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                    .foregroundColor(.white.opacity(0.5))
-                            }
-                            if let input = session.lastMessage {
-                                Text(input)
-                                    .font(.system(size: 11))
-                                    .foregroundColor(.white.opacity(0.4))
-                                    .lineLimit(1)
-                            }
-                        }
-                    case "user":
-                        // User message - prefix with "You:"
-                        HStack(spacing: 4) {
-                            Text("You:")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundColor(.white.opacity(0.5))
-                            if let msg = session.lastMessage {
-                                Text(msg)
-                                    .font(.system(size: 11))
-                                    .foregroundColor(.white.opacity(0.4))
-                                    .lineLimit(1)
-                            }
-                        }
-                    default:
-                        // Assistant message - just show text
-                        if let msg = session.lastMessage {
-                            Text(msg)
-                                .font(.system(size: 11))
-                                .foregroundColor(.white.opacity(0.4))
-                                .lineLimit(1)
-                        }
-                    }
-                } else if let lastMsg = session.lastMessage {
-                    Text(lastMsg)
-                        .font(.system(size: 11))
-                        .foregroundColor(.white.opacity(0.4))
-                        .lineLimit(1)
-                } else {
-                    // Fallback: show phase-based status when no other content
-                    Text(phaseStatusText)
-                        .font(.system(size: 11))
-                        .foregroundColor(.white.opacity(0.4))
-                        .lineLimit(1)
-                }
+                subtitleLine
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer(minLength: 0)
+            trailingAccessory
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .obsidianCard(
+            cornerRadius: 14,
+            highlighted: isHovered || isSelected,
+            tint: session.phase.isWaitingForApproval ? ObsidianTheme.amber : nil
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.14)) { isHovered = hovering }
+        }
+        .onTapGesture { onInspect() }
+    }
 
-            // Action icons or approval buttons
-            if isWaitingForTerminalApproval || ((isWaitingForApproval || isWaitingForUserInput) && isInteractiveTool) {
-                // Interactive tools and terminal-side approval prompts need terminal focus.
-                HStack(spacing: 8) {
-                    IconButton(icon: "bubble.left") {
-                        onChat()
-                    }
+    private var providerBadge: some View {
+        let isWorking = session.phase == .processing || session.phase == .compacting
+        let isApproval = session.phase.isWaitingForApproval || session.phase.isWaitingForTerminalApproval
+        let ringColor = isApproval ? ObsidianTheme.amber : (session.phase == .waitingForInput ? ObsidianTheme.emerald : tint)
 
-                    // Go to Terminal button (only if yabai available)
-                    if isYabaiAvailable {
-                        TerminalButton(
-                            isEnabled: session.isInTmux,
-                            onTap: { onFocus() }
-                        )
-                    }
-                }
-                .transition(.opacity.combined(with: .scale(scale: 0.9)))
-            } else if isWaitingForApproval {
-                InlineApprovalButtons(
-                    onChat: onChat,
-                    onApprove: onApprove,
-                    onReject: onReject
+        return ZStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(tint.opacity(0.14))
+                .frame(width: 30, height: 30)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(ringColor.opacity(isWorking || isApproval ? 0.65 : 0.22), lineWidth: isWorking || isApproval ? 1.1 : 0.6)
                 )
-                .transition(.opacity.combined(with: .scale(scale: 0.9)))
-            } else {
-                HStack(spacing: 8) {
-                    // Chat icon - always show
-                    IconButton(icon: "bubble.left") {
-                        onChat()
-                    }
 
-                    // Focus icon (only for tmux instances with yabai)
-                    if session.isInTmux && isYabaiAvailable {
-                        IconButton(icon: "eye") {
-                            onFocus()
-                        }
-                    }
-
-                    // Archive button - only for idle or completed sessions
-                    if session.phase == .idle || session.phase == .waitingForInput {
-                        IconButton(icon: "archivebox") {
-                            onArchive()
-                        }
-                    }
-                }
-                .transition(.opacity.combined(with: .scale(scale: 0.9)))
-            }
-        }
-        .padding(.leading, 8)
-        .padding(.trailing, 14)
-        .padding(.vertical, 10)
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            onChat()
-        }
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: isWaitingForApproval)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(isKeyboardSelected ? Color.white.opacity(0.08) : (isHovered ? Color.white.opacity(0.06) : Color.clear))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(isKeyboardSelected ? Color.white.opacity(0.2) : Color.clear, lineWidth: 1)
-        )
-        .onHover { isHovered = $0 }
-        .task {
-            isYabaiAvailable = await WindowFinder.shared.isYabaiAvailable()
+            AgentIcon(provider: session.provider, size: 15, color: tint, animate: isWorking)
         }
     }
 
     @ViewBuilder
-    private var stateIndicator: some View {
+    private var subtitleLine: some View {
+        if let tool = session.pendingToolName {
+            HStack(spacing: 4) {
+                Text(ToolKind.displayName(tool))
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(ObsidianTheme.amber)
+                if let input = session.pendingToolInput {
+                    Text(input)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.58))
+                        .lineLimit(1)
+                }
+            }
+        } else if let msg = session.lastMessage, !msg.isEmpty {
+            HStack(spacing: 4) {
+                if session.lastMessageRole == "tool", let tool = session.lastToolName {
+                    Text(ToolKind.displayName(tool))
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(tint.opacity(0.85))
+                }
+                Text(msg)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.white.opacity(0.50))
+                    .lineLimit(1)
+            }
+        } else {
+            Text(phaseText)
+                .font(.system(size: 11))
+                .foregroundStyle(Color.white.opacity(0.42))
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private var trailingAccessory: some View {
+        if session.phase.isWaitingForApproval {
+            HStack(spacing: 5) {
+                Button(action: onDeny) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(ObsidianTheme.coral)
+                        .frame(width: 24, height: 24)
+                        .background(ObsidianTheme.coral.opacity(0.16), in: Circle())
+                        .overlay(Circle().strokeBorder(ObsidianTheme.coral.opacity(0.35), lineWidth: 0.6))
+                }
+                .buttonStyle(TactileScaleButtonStyle())
+                .help("Deny")
+
+                Button(action: onApprove) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                        Text("Allow")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.black.opacity(0.88))
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(ObsidianTheme.emerald, in: Capsule())
+                }
+                .buttonStyle(TactileScaleButtonStyle())
+                .help("Approve tool call")
+            }
+        } else if session.phase.isWaitingForTerminalApproval {
+            Text("Terminal")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(ObsidianTheme.amber)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(ObsidianTheme.amber.opacity(0.16), in: Capsule())
+        } else if isHovered {
+            HStack(spacing: 5) {
+                if session.pid != nil || !session.cwd.isEmpty {
+                    GlassCircleButton(systemName: "arrow.up.forward.app", size: 24, iconSize: 10, helpText: "Focus Terminal", action: onFocus)
+                }
+                GlassCircleButton(systemName: "xmark", size: 24, iconSize: 9.5, helpText: "Dismiss", action: onArchive)
+            }
+        } else {
+            statusPill
+        }
+    }
+
+    @ViewBuilder
+    private var statusPill: some View {
         switch session.phase {
         case .processing, .compacting:
-            ProcessingSpinner(provider: session.provider)
-        case .waitingForApproval, .waitingForTerminalApproval:
-            ProcessingSpinner(color: TerminalColors.amber)
+            ProcessingSpinner(color: tint)
+                .scaleEffect(0.85)
         case .waitingForInput:
-            // Pixel speech bubble (12×12) — visually distinct from the
-            // 6×6 idle dot, matches the opencode ask_user_question /
-            // Claude Code "Ready for input" state semantically.
-            WaitingForInputIcon(size: 12)
-        case .idle, .ended:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(ObsidianTheme.emerald)
+        default:
             Circle()
-                .fill(Color.white.opacity(0.2))
+                .fill(Color.white.opacity(0.20))
                 .frame(width: 6, height: 6)
         }
     }
 
-}
-
-// MARK: - Inline Approval Buttons
-
-/// Compact inline approval buttons with staggered animation
-struct InlineApprovalButtons: View {
-    let onChat: () -> Void
-    let onApprove: () -> Void
-    let onReject: () -> Void
-
-    @State private var showChatButton = false
-    @State private var showDenyButton = false
-    @State private var showAllowButton = false
-
-    var body: some View {
-        HStack(spacing: 6) {
-            // Chat button
-            IconButton(icon: "bubble.left") {
-                onChat()
-            }
-            .opacity(showChatButton ? 1 : 0)
-            .scaleEffect(showChatButton ? 1 : 0.8)
-
-            Button {
-                onReject()
-            } label: {
-                Text("Deny")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.white.opacity(0.6))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.1))
-                    .clipShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .opacity(showDenyButton ? 1 : 0)
-            .scaleEffect(showDenyButton ? 1 : 0.8)
-
-            Button {
-                onApprove()
-            } label: {
-                Text("Allow")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.black)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.9))
-                    .clipShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .opacity(showAllowButton ? 1 : 0)
-            .scaleEffect(showAllowButton ? 1 : 0.8)
+    private var phaseText: String {
+        switch session.phase {
+        case .processing: return "Thinking…"
+        case .compacting: return "Compacting context…"
+        case .waitingForInput: return "Ready for input"
+        case .waitingForApproval: return "Awaiting approval"
+        case .waitingForTerminalApproval: return "Approve in terminal"
+        case .idle: return session.projectName
+        case .ended: return "Ended"
         }
-        .onAppear {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.7).delay(0.0)) {
-                showChatButton = true
-            }
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.7).delay(0.05)) {
-                showDenyButton = true
-            }
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.7).delay(0.1)) {
-                showAllowButton = true
-            }
-        }
-    }
-}
-
-// MARK: - Icon Button
-
-struct IconButton: View {
-    let icon: String
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button {
-            action()
-        } label: {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(isHovered ? .white.opacity(0.8) : .white.opacity(0.4))
-                .frame(width: 24, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(isHovered ? Color.white.opacity(0.1) : Color.clear)
-                )
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-    }
-}
-
-// MARK: - Compact Terminal Button (inline in description)
-
-struct CompactTerminalButton: View {
-    let isEnabled: Bool
-    let onTap: () -> Void
-
-    var body: some View {
-        Button {
-            if isEnabled {
-                onTap()
-            }
-        } label: {
-            HStack(spacing: 2) {
-                Image(systemName: "terminal")
-                    .font(.system(size: 8, weight: .medium))
-                Text("Go to Terminal")
-                    .font(.system(size: 10, weight: .medium))
-            }
-            .foregroundColor(isEnabled ? .white.opacity(0.9) : .white.opacity(0.3))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(isEnabled ? Color.white.opacity(0.15) : Color.white.opacity(0.05))
-            .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-// MARK: - Terminal Button
-
-struct TerminalButton: View {
-    let isEnabled: Bool
-    let onTap: () -> Void
-
-    var body: some View {
-        Button {
-            if isEnabled {
-                onTap()
-            }
-        } label: {
-            HStack(spacing: 3) {
-                Image(systemName: "terminal")
-                    .font(.system(size: 9, weight: .medium))
-                Text("Terminal")
-                    .font(.system(size: 11, weight: .medium))
-            }
-            .foregroundColor(isEnabled ? .black : .white.opacity(0.4))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(isEnabled ? Color.white.opacity(0.95) : Color.white.opacity(0.1))
-            .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
     }
 }

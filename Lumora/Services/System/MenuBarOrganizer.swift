@@ -1,8 +1,12 @@
+//
+//  MenuBarOrganizer.swift
+//  Lumora
+//
+
 import AppKit
 import Combine
-import SwiftUI
+import Foundation
 
-/// Coordinates the system-owned menu bar and keeps Lumora's panel out of its way.
 @MainActor
 final class MenuBarOrganizer: ObservableObject {
     static let shared = MenuBarOrganizer()
@@ -21,7 +25,6 @@ final class MenuBarOrganizer: ObservableObject {
     private var avoidanceState = MenuBarAvoidanceState()
     private var systemItemFrames: [CGRect]?
     private var protectedMenuBarRect: CGRect?
-    private var settingsWindow: NSWindow?
     private var hasStarted = false
 
     func start() {
@@ -35,21 +38,8 @@ final class MenuBarOrganizer: ObservableObject {
     func setEnabled(_ enabled: Bool) {
         guard usesSystemMenuBar, enabled != isEnabled else { return }
         isEnabled = enabled
-        isExpanded = false
         UserDefaults.standard.set(enabled, forKey: Self.enabledKey)
-        if enabled {
-            startSystemMonitor()
-        } else {
-            stopSystemMonitor()
-        }
-    }
-
-    /// Menu-bar visibility is managed by macOS; Lumora does not fold other apps' items.
-    func toggleExpanded() {}
-    func hide() {}
-
-    func beginArrangement() {
-        openSystemMenuBarSettings()
+        if enabled { startSystemMonitor() } else { stopSystemMonitor() }
     }
 
     func protectMenuBarRect(_ rect: CGRect) {
@@ -79,16 +69,7 @@ final class MenuBarOrganizer: ObservableObject {
 
     private func updateSystemAvoidance() {
         guard usesSystemMenuBar, isEnabled else { return }
-        isYieldingToSystem = avoidanceState.update(
-            items: systemItemFrames,
-            protectedRect: protectedMenuBarRect
-        )
-    }
-
-    func openSystemMenuBarSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension") {
-            NSWorkspace.shared.open(url)
-        }
+        isYieldingToSystem = avoidanceState.update(items: systemItemFrames, protectedRect: protectedMenuBarRect)
     }
 
     func openAccessibilitySettings() {
@@ -97,30 +78,9 @@ final class MenuBarOrganizer: ObservableObject {
         }
     }
 
-    func showSettings() {
-        AppDelegate.shared?.windowController?.viewModel.notchClose()
-        if settingsWindow == nil {
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 440, height: 360),
-                styleMask: [.titled, .closable],
-                backing: .buffered,
-                defer: false
-            )
-            window.title = String(localized: "Menu Bar Avoidance")
-            window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: MenuBarSettingsView())
-            window.center()
-            settingsWindow = window
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        settingsWindow?.makeKeyAndOrderFront(nil)
-    }
-
     func stop() {
         stopSystemMonitor()
         isEnabled = false
-        isExpanded = false
         hasStarted = false
-        settingsWindow?.close()
     }
 }
