@@ -196,7 +196,7 @@ struct NotchView: View {
             }
         }
         .padding(.horizontal, viewModel.status == .opened ? horizontalInset : 0)
-        .padding(.bottom, viewModel.status == .opened ? 20 : 0)
+        .padding(.bottom, viewModel.status == .opened ? 16 : 0)
         .frame(width: notchSize.width, height: notchSize.height, alignment: .top)
         .background(PanelPresentationReader(presentation: viewModel.panelPresentation).allowsHitTesting(false))
         .background {

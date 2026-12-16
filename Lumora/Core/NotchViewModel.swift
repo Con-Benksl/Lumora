@@ -86,13 +86,13 @@ final class NotchViewModel: ObservableObject {
             // Includes 16pt concave shoulder inset + 20pt breathing margin per side (= 72pt total)
             width = min(screenRect.width * 0.44, 516)
             if isCompactRibbonStyle && homeShowsMusic {
-                height = headerHeight + 102
+                height = headerHeight + 96
             } else {
-                let musicH: CGFloat = homeShowsMusic ? 90 : 0
+                let musicH: CGFloat = homeShowsMusic ? 86 : 0
                 let sessionsH: CGFloat = homeSessionCount > 0
-                    ? min(CGFloat(homeSessionCount), 3.0) * 40 + 18
-                    : (homeShowsMusic ? 36 : 54)
-                height = headerHeight + 34 + musicH + sessionsH
+                    ? min(CGFloat(homeSessionCount), 3.0) * 44 + 6
+                    : (homeShowsMusic ? 24 : 36)
+                height = headerHeight + 28 + musicH + sessionsH
             }
         }
 
