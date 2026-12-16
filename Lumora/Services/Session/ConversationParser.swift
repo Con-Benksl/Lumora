@@ -8,7 +8,7 @@
 import Foundation
 
 enum ConversationParser {
-    private static let maxPreviewTurns = 10
+    nonisolated private static let maxPreviewTurns = 10
 
     nonisolated static func parse(sessionId: String, cwd: String) -> ConversationInfo {
         let encoded = cwd.replacingOccurrences(of: "/", with: "-")

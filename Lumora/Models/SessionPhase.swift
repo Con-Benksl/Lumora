@@ -78,6 +78,20 @@ enum SessionPhase: Sendable, Equatable {
         }
     }
 
+    nonisolated var isWorking: Bool {
+        switch self {
+        case .processing, .compacting: return true
+        default: return false
+        }
+    }
+
+    nonisolated var isInactive: Bool {
+        switch self {
+        case .idle, .waitingForInput: return true
+        default: return false
+        }
+    }
+
     nonisolated var isActive: Bool {
         switch self {
         case .processing, .compacting, .waitingForApproval, .waitingForTerminalApproval:

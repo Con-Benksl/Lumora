@@ -88,9 +88,12 @@ final class PerformanceMonitor: ObservableObject {
         guard isActive || isDetailed else { return }
         let interval: TimeInterval = isDetailed ? 1.5 : 2.0
         sample()
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.sample() }
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sample() }
         }
+        t.tolerance = interval * 0.2
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     func sample() {

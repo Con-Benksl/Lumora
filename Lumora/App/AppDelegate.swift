@@ -5,17 +5,13 @@
 
 import AppKit
 import SwiftUI
-import os.log
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowManager: WindowManager?
     private var screenObserver: ScreenObserver?
 
     static var shared: AppDelegate?
-
-    var windowController: NotchWindowController? {
-        windowManager?.windowController
-    }
+    var windowController: NotchWindowController? { windowManager?.windowController }
 
     override init() {
         super.init()
@@ -23,30 +19,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if !ensureSingleInstance() {
+        guard ensureSingleInstance() else {
             NSApplication.shared.terminate(nil)
             return
         }
 
         AppSettings.registerDefaults()
-
-        if AppSettings.debugLogEnabled {
-            DebugLog.shared.enable()
-        }
-
         if AppSettings.autoInstallHooks {
-            if AppSettings.claudeHooksEnabled { HookInstaller.installIfNeeded() }
-            if AppSettings.codexHooksEnabled { CodexHookInstaller.installIfNeeded() }
-            if AppSettings.opencodeHooksEnabled { OpencodeHookInstaller.installIfNeeded() }
-            if AppSettings.cursorHooksEnabled { CursorHookInstaller.installIfNeeded() }
-            ExtendedAgentHookInstaller.installEnabledIfNeeded()
+            AgentHookManager.installEnabledIfNeeded()
         }
 
         NSApplication.shared.setActivationPolicy(.accessory)
-
         windowManager = WindowManager()
         _ = windowManager?.setupNotchWindow()
-        MenuBarOrganizer.shared.start()
 
         screenObserver = ScreenObserver { [weak self] in
             self?.handleScreenChange()
@@ -59,8 +44,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        guard windowManager != nil else { return }
-        MenuBarOrganizer.shared.stop()
         screenObserver = nil
     }
 

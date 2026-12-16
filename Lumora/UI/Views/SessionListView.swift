@@ -2,8 +2,6 @@
 //  SessionListView.swift
 //  Lumora
 //
-//  Borderless AI Agent pulse rows (vertical for Gemini Plasma, compact column for Prism Ribbon).
-//
 
 import AppKit
 import SwiftUI
@@ -25,23 +23,15 @@ struct SessionListView: View {
 
     var body: some View {
         Group {
-            if compactSideColumn {
-                ribbonSideColumn
-            } else {
-                plasmaRowStack
-            }
+            if compactSideColumn { ribbonSideColumn } else { plasmaRowStack }
         }
         .onReceive(viewModel.$keyboardActivateTrigger) { trigger in
-            guard trigger != nil,
-                  viewModel.keyboardSelectedIndex >= 0,
-                  viewModel.keyboardSelectedIndex < sortedInstances.count else { return }
+            guard trigger != nil, viewModel.keyboardSelectedIndex >= 0, viewModel.keyboardSelectedIndex < sortedInstances.count else { return }
             let target = sortedInstances[viewModel.keyboardSelectedIndex]
             sessionMonitor.refreshPreview(sessionId: target.sessionId)
             viewModel.inspect(target)
         }
     }
-
-    // MARK: - Style A: Borderless Hairline Pulse Rows
 
     private var plasmaRowStack: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -49,18 +39,12 @@ struct SessionListView: View {
                 HStack(spacing: 8) {
                     GeminiSparkleIcon(size: 13, animate: true)
                     Text(l10n.t("AI Agent 已就绪", "Ready for AI Agents"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.68))
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.68))
                     if !hasMusicVisible {
-                        Text("· \(activeAgentSummary(limit: 4))")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color.white.opacity(0.36))
-                            .lineLimit(1)
+                        Text("· \(activeAgentSummary(limit: 4))").font(.system(size: 11)).foregroundStyle(.white.opacity(0.36)).lineLimit(1)
                     }
                     Spacer()
-                    Text(l10n.t("待命", "IDLE"))
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.30))
+                    Text(l10n.t("待命", "IDLE")).font(.system(size: 9.5, weight: .semibold, design: .monospaced)).foregroundStyle(.white.opacity(0.30))
                 }
                 .padding(.vertical, hasMusicVisible ? 4 : 10)
             } else {
@@ -68,13 +52,9 @@ struct SessionListView: View {
                     LazyVStack(spacing: 2) {
                         ForEach(Array(sortedInstances.enumerated()), id: \.element.stableId) { index, session in
                             BorderlessSessionRow(
-                                session: session,
-                                isSelected: index == viewModel.keyboardSelectedIndex,
-                                onInspect: {
-                                    sessionMonitor.refreshPreview(sessionId: session.sessionId)
-                                    viewModel.inspect(session)
-                                },
-                                onFocus: { focusSession(session) },
+                                session: session, isSelected: index == viewModel.keyboardSelectedIndex,
+                                onInspect: { sessionMonitor.refreshPreview(sessionId: session.sessionId); viewModel.inspect(session) },
+                                onFocus: { WindowFocusService.focus(session: session) },
                                 onApprove: { sessionMonitor.approvePermission(sessionId: session.sessionId) },
                                 onDeny: { sessionMonitor.denyPermission(sessionId: session.sessionId) },
                                 onArchive: { sessionMonitor.archiveSession(sessionId: session.sessionId) }
@@ -88,98 +68,50 @@ struct SessionListView: View {
         }
     }
 
-    // MARK: - Style B: Editorial Compact Right Column
-
     private var ribbonSideColumn: some View {
         VStack(alignment: .leading, spacing: 5) {
             if let top = sortedInstances.first {
-                let isWorking = top.phase == .processing || top.phase == .compacting
                 HStack(spacing: 5) {
-                    GeminiSparkleIcon(size: 12, animate: isWorking || top.phase.isWaitingForApproval)
+                    GeminiSparkleIcon(size: 12, animate: top.phase.isWorking || top.phase.isWaitingForApproval)
                     Text(top.phase.isWaitingForApproval ? l10n.t("需要审批", "Approval Needed") : top.provider.displayName)
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(top.phase.isWaitingForApproval ? ObsidianTheme.amber : .white.opacity(0.92))
-                        .lineLimit(1)
+                        .foregroundStyle(top.phase.isWaitingForApproval ? ObsidianTheme.amber : .white.opacity(0.92)).lineLimit(1)
                     Spacer()
                     if sortedInstances.count > 1 {
-                        Text("+\(sortedInstances.count - 1)")
-                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Color.white.opacity(0.45))
+                        Text("+\(sortedInstances.count - 1)").font(.system(size: 9.5, weight: .semibold, design: .monospaced)).foregroundStyle(.white.opacity(0.45))
                     }
                 }
-
                 Text(top.pendingToolInput ?? top.lastMessage ?? top.displayTitle)
                     .font(.system(size: 11, design: top.pendingToolName != nil ? .monospaced : .default))
-                    .foregroundStyle(Color.white.opacity(0.55))
-                    .lineLimit(1)
+                    .foregroundStyle(.white.opacity(0.55)).lineLimit(1)
 
                 if top.phase.isWaitingForApproval {
-                    HStack(spacing: 6) {
-                        Button {
-                            sessionMonitor.denyPermission(sessionId: top.sessionId)
-                        } label: {
-                            Text(l10n.t("拒绝", "Deny"))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(ObsidianTheme.coral)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(ObsidianTheme.coral.opacity(0.16), in: Capsule())
-                        }
-                        .buttonStyle(TactileScaleButtonStyle())
-
-                        Button {
-                            sessionMonitor.approvePermission(sessionId: top.sessionId)
-                        } label: {
-                            Text(l10n.t("允许", "Allow"))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(.black.opacity(0.9))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 3)
-                                .background(
-                                    LinearGradient(colors: [ObsidianTheme.emerald, ObsidianTheme.geminiCyan], startPoint: .leading, endPoint: .trailing),
-                                    in: Capsule()
-                                )
-                        }
-                        .buttonStyle(TactileScaleButtonStyle())
-                    }
-                    .padding(.top, 1)
+                    ApprovalPills(
+                        onDeny: { sessionMonitor.denyPermission(sessionId: top.sessionId) },
+                        onApprove: { sessionMonitor.approvePermission(sessionId: top.sessionId) }
+                    ).padding(.top, 1)
                 } else {
                     HStack(spacing: 6) {
-                        Text(top.displayTitle)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(Color.white.opacity(0.38))
-                            .lineLimit(1)
+                        Text(top.displayTitle).font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.38)).lineLimit(1)
                         Spacer()
                         if top.usage.totalTokens > 0 {
-                            Text(top.usage.formattedTotal)
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(Color.white.opacity(0.40))
+                            Text(top.usage.formattedTotal).font(.system(size: 10, design: .monospaced)).foregroundStyle(.white.opacity(0.35))
                         }
                     }
                 }
             } else {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     GeminiSparkleIcon(size: 12, animate: true)
-                    Text(l10n.t("AI 助手", "AI Agents"))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.85))
+                    Text(l10n.t("AI 助手", "AI Agents")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
                 }
-                Text(l10n.t("待命 · 监听中", "Standby · Listening"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.white.opacity(0.45))
-                Text(activeAgentSummary(limit: 3))
-                    .font(.system(size: 10))
-                    .foregroundStyle(Color.white.opacity(0.32))
-                    .lineLimit(1)
+                Text(l10n.t("待命 · 监听中", "Standby · Listening")).font(.system(size: 11)).foregroundStyle(.white.opacity(0.45))
+                Text(activeAgentSummary(limit: 3)).font(.system(size: 10)).foregroundStyle(.white.opacity(0.32)).lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture {
-            if let top = sortedInstances.first {
-                sessionMonitor.refreshPreview(sessionId: top.sessionId)
-                viewModel.inspect(top)
-            }
+            if let top = sortedInstances.first { sessionMonitor.refreshPreview(sessionId: top.sessionId); viewModel.inspect(top) }
         }
     }
 
@@ -193,32 +125,32 @@ struct SessionListView: View {
     }
 
     private func activeAgentSummary(limit: Int) -> String {
-        let installed = SessionProvider.allCases.filter {
-            ExtendedAgentHookInstaller.isInstalled(for: $0)
-        }
+        let installed = SessionProvider.allCases.filter { AgentHookManager.isInstalled(for: $0) }
         let list = installed.isEmpty ? [.antigravity, .claude, .codex, .cursor] : installed
         let head = list.prefix(limit).map(\.displayName).joined(separator: " · ")
-        let extra = list.count - limit
-        return extra > 0 ? "\(head) +\(extra)" : head
-    }
-
-    private func focusSession(_ session: SessionState) {
-        if let appName = session.provider.macOSAppName,
-           let running = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == appName }) {
-            running.activate()
-            return
-        }
-        Task {
-            if let pid = session.pid {
-                _ = await YabaiController.shared.focusWindow(forClaudePid: pid)
-            } else {
-                _ = await YabaiController.shared.focusWindow(forWorkingDirectory: session.cwd)
-            }
-        }
+        return list.count > limit ? "\(head) +\(list.count - limit)" : head
     }
 }
 
-// MARK: - Borderless Session Row (Style A)
+private struct ApprovalPills: View {
+    @ObservedObject private var l10n = LocalizationManager.shared
+    let onDeny: () -> Void
+    let onApprove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Button(action: onDeny) {
+                Text(l10n.t("拒绝", "Deny")).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(ObsidianTheme.coral)
+                    .padding(.horizontal, 8).padding(.vertical, 3).background(ObsidianTheme.coral.opacity(0.16), in: Capsule())
+            }.buttonStyle(TactileScaleButtonStyle())
+            Button(action: onApprove) {
+                Text(l10n.t("允许", "Allow")).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.black.opacity(0.92))
+                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .background(LinearGradient(colors: [ObsidianTheme.emerald, ObsidianTheme.geminiCyan], startPoint: .leading, endPoint: .trailing), in: Capsule())
+            }.buttonStyle(TactileScaleButtonStyle())
+        }
+    }
+}
 
 private struct BorderlessSessionRow: View {
     let session: SessionState
@@ -232,100 +164,44 @@ private struct BorderlessSessionRow: View {
     @State private var isHovered = false
     @ObservedObject private var l10n = LocalizationManager.shared
 
-    private var tint: Color { ObsidianTheme.providerTint(session.provider) }
-    private var isWorking: Bool { session.phase == .processing || session.phase == .compacting }
-
     var body: some View {
         HStack(spacing: 9) {
-            if isWorking {
+            if session.phase.isWorking {
                 GeminiSparkleIcon(size: 14, animate: true)
             } else {
-                AgentIcon(provider: session.provider, size: 13.5, color: tint, animate: false)
+                AgentIcon(provider: session.provider, size: 13.5, color: ObsidianTheme.providerTint(session.provider))
             }
-
             HStack(spacing: 6) {
-                Text(session.displayTitle)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.92))
-                    .lineLimit(1)
-
+                Text(session.displayTitle).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.92)).lineLimit(1)
                 if let tool = session.pendingToolName {
-                    Text(ToolKind.displayName(tool))
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(ObsidianTheme.amber)
+                    Text(ToolKind.displayName(tool)).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(ObsidianTheme.amber)
                     if let input = session.pendingToolInput {
-                        Text(input)
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color.white.opacity(0.60))
-                            .lineLimit(1)
+                        Text(input).font(.system(size: 11)).foregroundStyle(.white.opacity(0.60)).lineLimit(1)
                     }
                 } else if let msg = session.lastMessage, !msg.isEmpty {
-                    let isDuplicate = msg == session.displayTitle
-                        || msg.hasPrefix(session.displayTitle)
-                        || session.displayTitle.hasPrefix(msg)
-                    Text(isDuplicate ? "· \(session.provider.displayName)" : "· \(msg)")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color.white.opacity(0.42))
-                        .lineLimit(1)
+                    let dup = msg == session.displayTitle || msg.hasPrefix(session.displayTitle) || session.displayTitle.hasPrefix(msg)
+                    Text(dup ? "· \(session.provider.displayName)" : "· \(msg)").font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.42)).lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            trailingAccessory
+            if session.phase.isWaitingForApproval {
+                ApprovalPills(onDeny: onDeny, onApprove: onApprove)
+            } else if isHovered {
+                HStack(spacing: 4) {
+                    GlassCircleButton(systemName: "arrow.up.forward.app", size: 22, iconSize: 9.5, helpText: l10n.t("跳转到窗口", "Focus Window"), action: onFocus)
+                    GlassCircleButton(systemName: "xmark", size: 22, iconSize: 9, helpText: l10n.t("关闭记录", "Dismiss"), action: onArchive)
+                }
+            } else if session.usage.totalTokens > 0 {
+                Text(session.usage.formattedTotal).font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(.white.opacity(0.42))
+            } else if session.phase == .waitingForInput {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(ObsidianTheme.emerald)
+            }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.white.opacity(isHovered || isSelected ? 0.08 : 0))
-        )
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(isHovered || isSelected ? 0.08 : 0)))
         .contentShape(Rectangle())
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.12)) { isHovered = hovering }
-        }
+        .onHover { hovering in withAnimation(.easeOut(duration: 0.12)) { isHovered = hovering } }
         .onTapGesture { onInspect() }
-    }
-
-    @ViewBuilder
-    private var trailingAccessory: some View {
-        if session.phase.isWaitingForApproval {
-            HStack(spacing: 5) {
-                Button(action: onDeny) {
-                    Text(l10n.t("拒绝", "Deny"))
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(ObsidianTheme.coral)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(ObsidianTheme.coral.opacity(0.16), in: Capsule())
-                }
-                .buttonStyle(TactileScaleButtonStyle())
-
-                Button(action: onApprove) {
-                    Text(l10n.t("允许", "Allow"))
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.black.opacity(0.92))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 3)
-                        .background(
-                            LinearGradient(colors: [ObsidianTheme.emerald, ObsidianTheme.geminiCyan], startPoint: .leading, endPoint: .trailing),
-                            in: Capsule()
-                        )
-                }
-                .buttonStyle(TactileScaleButtonStyle())
-            }
-        } else if isHovered {
-            HStack(spacing: 4) {
-                GlassCircleButton(systemName: "arrow.up.forward.app", size: 22, iconSize: 9.5, helpText: l10n.t("跳转到窗口", "Focus Window"), action: onFocus)
-                GlassCircleButton(systemName: "xmark", size: 22, iconSize: 9, helpText: l10n.t("关闭记录", "Dismiss"), action: onArchive)
-            }
-        } else if session.usage.totalTokens > 0 {
-            Text(session.usage.formattedTotal)
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(Color.white.opacity(0.42))
-        } else if session.phase == .waitingForInput {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(ObsidianTheme.emerald)
-        }
     }
 }

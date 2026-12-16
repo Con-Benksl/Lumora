@@ -6,10 +6,7 @@
 import Foundation
 
 enum SessionEvent: Sendable {
-    case claudeHook(HookEvent)
-    case codex(CodexSessionEvent)
-    case opencode(OpencodeSessionEvent)
-    case cursor(CursorSessionEvent)
+    case hook(HookEvent)
     case permissionApproved(sessionId: String, toolUseId: String)
     case permissionDenied(sessionId: String, toolUseId: String, reason: String?)
     case permissionSocketFailed(sessionId: String, toolUseId: String)

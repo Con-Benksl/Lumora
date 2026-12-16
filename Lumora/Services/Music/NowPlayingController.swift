@@ -181,6 +181,7 @@ final class NowPlayingController: MediaControllerProtocol {
     }
 
     private func consumeStreamChunk(_ chunk: Data) {
+        if streamBuffer.count + chunk.count > 4_000_000 { streamBuffer.removeAll(keepingCapacity: false) }
         streamBuffer.append(chunk)
         let newline = UInt8(ascii: "\n")
         while let idx = streamBuffer.firstIndex(of: newline) {

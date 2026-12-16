@@ -2,229 +2,47 @@
 //  NotchShape.swift
 //  Lumora
 //
-//  Accurate notch shape using quadratic curves
-//
 
 import SwiftUI
 
-struct NotchShape: Shape {
-    var topCornerRadius: CGFloat
-    var bottomCornerRadius: CGFloat
+private func buildNotchPath(in rect: CGRect, top: CGFloat, bottom: CGFloat, closed: Bool) -> Path {
+    var p = Path()
+    p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+    p.addQuadCurve(to: CGPoint(x: rect.minX + top, y: rect.minY + top), control: CGPoint(x: rect.minX + top, y: rect.minY))
+    p.addLine(to: CGPoint(x: rect.minX + top, y: rect.maxY - bottom))
+    p.addQuadCurve(to: CGPoint(x: rect.minX + top + bottom, y: rect.maxY), control: CGPoint(x: rect.minX + top, y: rect.maxY))
+    p.addLine(to: CGPoint(x: rect.maxX - top - bottom, y: rect.maxY))
+    p.addQuadCurve(to: CGPoint(x: rect.maxX - top, y: rect.maxY - bottom), control: CGPoint(x: rect.maxX - top, y: rect.maxY))
+    p.addLine(to: CGPoint(x: rect.maxX - top, y: rect.minY + top))
+    p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: rect.maxX - top, y: rect.minY))
+    if closed { p.closeSubpath() }
+    return p
+}
 
-    init(
-        topCornerRadius: CGFloat = 6,
-        bottomCornerRadius: CGFloat = 14
-    ) {
-        self.topCornerRadius = topCornerRadius
-        self.bottomCornerRadius = bottomCornerRadius
-    }
+struct NotchShape: Shape {
+    var topCornerRadius: CGFloat = 6
+    var bottomCornerRadius: CGFloat = 14
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get {
-            .init(topCornerRadius, bottomCornerRadius)
-        }
-        set {
-            topCornerRadius = newValue.first
-            bottomCornerRadius = newValue.second
-        }
+        get { .init(topCornerRadius, bottomCornerRadius) }
+        set { topCornerRadius = newValue.first; bottomCornerRadius = newValue.second }
     }
 
     func path(in rect: CGRect) -> Path {
-        var path = Path()
-
-        // Start at top-left
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-
-        // Top-left corner curve (curves inward)
-        path.addQuadCurve(
-            to: CGPoint(
-                x: rect.minX + topCornerRadius,
-                y: rect.minY + topCornerRadius
-            ),
-            control: CGPoint(
-                x: rect.minX + topCornerRadius,
-                y: rect.minY
-            )
-        )
-
-        // Left edge down to bottom-left corner
-        path.addLine(
-            to: CGPoint(
-                x: rect.minX + topCornerRadius,
-                y: rect.maxY - bottomCornerRadius
-            )
-        )
-
-        // Bottom-left corner curve
-        path.addQuadCurve(
-            to: CGPoint(
-                x: rect.minX + topCornerRadius + bottomCornerRadius,
-                y: rect.maxY
-            ),
-            control: CGPoint(
-                x: rect.minX + topCornerRadius,
-                y: rect.maxY
-            )
-        )
-
-        // Bottom edge
-        path.addLine(
-            to: CGPoint(
-                x: rect.maxX - topCornerRadius - bottomCornerRadius,
-                y: rect.maxY
-            )
-        )
-
-        // Bottom-right corner curve
-        path.addQuadCurve(
-            to: CGPoint(
-                x: rect.maxX - topCornerRadius,
-                y: rect.maxY - bottomCornerRadius
-            ),
-            control: CGPoint(
-                x: rect.maxX - topCornerRadius,
-                y: rect.maxY
-            )
-        )
-
-        // Right edge up to top-right corner
-        path.addLine(
-            to: CGPoint(
-                x: rect.maxX - topCornerRadius,
-                y: rect.minY + topCornerRadius
-            )
-        )
-
-        // Top-right corner curve (curves inward)
-        path.addQuadCurve(
-            to: CGPoint(
-                x: rect.maxX,
-                y: rect.minY
-            ),
-            control: CGPoint(
-                x: rect.maxX - topCornerRadius,
-                y: rect.minY
-            )
-        )
-
-        // Top edge back to start
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
-
-        return path
+        buildNotchPath(in: rect, top: topCornerRadius, bottom: bottomCornerRadius, closed: true)
     }
 }
-
-#if DEBUG
-#Preview {
-    VStack(spacing: 20) {
-        // Closed state
-        NotchShape(topCornerRadius: 6, bottomCornerRadius: 14)
-            .fill(.black)
-            .frame(width: 200, height: 32)
-
-        // Open state
-        NotchShape(topCornerRadius: 19, bottomCornerRadius: 24)
-            .fill(.black)
-            .frame(width: 600, height: 200)
-    }
-    .padding(20)
-    .background(Color.gray.opacity(0.3))
-}
-#endif
-
-// MARK: - Notch Bottom Edge (for music progress glow)
 
 struct NotchBottomEdge: Shape {
-    var topCornerRadius: CGFloat
-    var bottomCornerRadius: CGFloat
-
-    init(
-        topCornerRadius: CGFloat = 6,
-        bottomCornerRadius: CGFloat = 14
-    ) {
-        self.topCornerRadius = topCornerRadius
-        self.bottomCornerRadius = bottomCornerRadius
-    }
+    var topCornerRadius: CGFloat = 6
+    var bottomCornerRadius: CGFloat = 14
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get {
-            .init(topCornerRadius, bottomCornerRadius)
-        }
-        set {
-            topCornerRadius = newValue.first
-            bottomCornerRadius = newValue.second
-        }
+        get { .init(topCornerRadius, bottomCornerRadius) }
+        set { topCornerRadius = newValue.first; bottomCornerRadius = newValue.second }
     }
 
     func path(in rect: CGRect) -> Path {
-        var path = Path()
-
-        // Start at top-left corner of frame
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-
-        // Top-left inverted corner
-        path.addQuadCurve(
-            to: CGPoint(
-                x: rect.minX + topCornerRadius,
-                y: rect.minY + topCornerRadius
-            ),
-            control: CGPoint(
-                x: rect.minX + topCornerRadius,
-                y: rect.minY
-            )
-        )
-
-        // Left edge down to bottom-left corner
-        path.addLine(to: CGPoint(
-            x: rect.minX + topCornerRadius,
-            y: rect.maxY - bottomCornerRadius
-        ))
-
-        // Bottom-left corner curve
-        path.addQuadCurve(
-            to: CGPoint(
-                x: rect.minX + topCornerRadius + bottomCornerRadius,
-                y: rect.maxY
-            ),
-            control: CGPoint(
-                x: rect.minX + topCornerRadius,
-                y: rect.maxY
-            )
-        )
-
-        // Bottom edge left to right
-        path.addLine(to: CGPoint(
-            x: rect.maxX - topCornerRadius - bottomCornerRadius,
-            y: rect.maxY
-        ))
-
-        // Bottom-right corner curve
-        path.addQuadCurve(
-            to: CGPoint(
-                x: rect.maxX - topCornerRadius,
-                y: rect.maxY - bottomCornerRadius
-            ),
-            control: CGPoint(
-                x: rect.maxX - topCornerRadius,
-                y: rect.maxY
-            )
-        )
-
-        // Right edge up to top-right corner
-        path.addLine(to: CGPoint(
-            x: rect.maxX - topCornerRadius,
-            y: rect.minY + topCornerRadius
-        ))
-
-        // Top-right inverted corner
-        path.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: rect.minY),
-            control: CGPoint(
-                x: rect.maxX - topCornerRadius,
-                y: rect.minY
-            )
-        )
-
-        return path
+        buildNotchPath(in: rect, top: topCornerRadius, bottom: bottomCornerRadius, closed: false)
     }
 }

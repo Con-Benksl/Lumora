@@ -2,82 +2,66 @@
 //  ShortcutBindings.swift
 //  Lumora
 //
-//  Data models for configurable keyboard shortcuts
-//
 
 import AppKit
 import Carbon
+import Combine
+import Foundation
+
+struct ModifierFlagsWrapper: Codable, Equatable, Hashable { var rawValue: UInt }
 
 struct KeyCombination: Codable, Hashable {
     var keyCode: UInt16
     var flags: ModifierFlagsWrapper
 
     static let relevantModifierMask: UInt =
-        NSEvent.ModifierFlags.command.rawValue
-        | NSEvent.ModifierFlags.option.rawValue
-        | NSEvent.ModifierFlags.control.rawValue
-        | NSEvent.ModifierFlags.shift.rawValue
+        NSEvent.ModifierFlags.command.rawValue | NSEvent.ModifierFlags.option.rawValue
+        | NSEvent.ModifierFlags.control.rawValue | NSEvent.ModifierFlags.shift.rawValue
 
     static func == (lhs: KeyCombination, rhs: KeyCombination) -> Bool {
-        lhs.keyCode == rhs.keyCode
-            && (lhs.flags.rawValue & Self.relevantModifierMask)
-            == (rhs.flags.rawValue & Self.relevantModifierMask)
+        lhs.keyCode == rhs.keyCode && (lhs.flags.rawValue & relevantModifierMask) == (rhs.flags.rawValue & relevantModifierMask)
     }
 
     func hash(into hasher: inout Hasher) {
-        hasher.combine(keyCode)
-        hasher.combine(flags.rawValue & Self.relevantModifierMask)
+        hasher.combine(keyCode); hasher.combine(flags.rawValue & Self.relevantModifierMask)
     }
 
     var displayString: String {
-        var parts: [String] = []
-        let flag = flags.rawValue
-        if flag & NSEvent.ModifierFlags.control.rawValue != 0 { parts.append("⌃") }
-        if flag & NSEvent.ModifierFlags.option.rawValue != 0 { parts.append("⌥") }
-        if flag & NSEvent.ModifierFlags.shift.rawValue != 0 { parts.append("⇧") }
-        if flag & NSEvent.ModifierFlags.command.rawValue != 0 { parts.append("⌘") }
-
-        if let char = keyCodeToCharacter(keyCode) {
-            parts.append(char)
-        } else {
-            parts.append(keyCodeToSymbol(keyCode))
-        }
-        return parts.joined()
+        let f = flags.rawValue
+        var s = ""
+        if f & NSEvent.ModifierFlags.control.rawValue != 0 { s += "⌃" }
+        if f & NSEvent.ModifierFlags.option.rawValue != 0  { s += "⌥" }
+        if f & NSEvent.ModifierFlags.shift.rawValue != 0   { s += "⇧" }
+        if f & NSEvent.ModifierFlags.command.rawValue != 0 { s += "⌘" }
+        return s + (keyCodeToCharacter(keyCode) ?? Self.symbolMap[keyCode] ?? "Key\(keyCode)")
     }
 
     var carbonKeyCode: UInt16 { keyCode }
     var carbonModifiers: UInt32 {
-        var flags: UInt32 = 0
-        let flag = self.flags.rawValue
-        if flag & NSEvent.ModifierFlags.command.rawValue != 0 { flags |= UInt32(cmdKey) }
-        if flag & NSEvent.ModifierFlags.option.rawValue != 0  { flags |= UInt32(optionKey) }
-        if flag & NSEvent.ModifierFlags.control.rawValue != 0 { flags |= UInt32(controlKey) }
-        if flag & NSEvent.ModifierFlags.shift.rawValue != 0   { flags |= UInt32(shiftKey) }
-        return flags
+        var r: UInt32 = 0
+        let f = flags.rawValue
+        if f & NSEvent.ModifierFlags.command.rawValue != 0 { r |= UInt32(cmdKey) }
+        if f & NSEvent.ModifierFlags.option.rawValue != 0  { r |= UInt32(optionKey) }
+        if f & NSEvent.ModifierFlags.control.rawValue != 0 { r |= UInt32(controlKey) }
+        if f & NSEvent.ModifierFlags.shift.rawValue != 0   { r |= UInt32(shiftKey) }
+        return r
     }
 
     static func from(event: NSEvent) -> KeyCombination {
-        let masked = event.modifierFlags.rawValue & KeyCombination.relevantModifierMask
-        return KeyCombination(keyCode: event.keyCode, flags: ModifierFlagsWrapper(rawValue: masked))
+        KeyCombination(keyCode: event.keyCode, flags: ModifierFlagsWrapper(rawValue: event.modifierFlags.rawValue & relevantModifierMask))
     }
-}
 
-struct ModifierFlagsWrapper: Codable, Equatable, Hashable {
-    var rawValue: UInt
+    private static let symbolMap: [UInt16: String] = [
+        53: "Esc", 36: "⏎", 48: "⇥", 49: "Space", 51: "⌫", 117: "⌦",
+        123: "←", 124: "→", 125: "↓", 126: "↑", 116: "PgUp", 121: "PgDn", 115: "Home", 119: "End",
+        122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12"
+    ]
 }
 
 enum ShortcutAction: String, CaseIterable, Codable {
-    case toggleNotch
-    case closeNotch
-    case selectPrevious
-    case selectNext
-    case enterSession
-    case navigateBack
-    case openSettings
+    case toggleNotch, closeNotch, selectPrevious, selectNext, enterSession, navigateBack, openSettings
 
-    var displayName: String {
-        localizedName(isChinese: false)
-    }
+    var displayName: String { localizedName(isChinese: false) }
 
     func localizedName(isChinese: Bool) -> String {
         switch self {
@@ -93,139 +77,66 @@ enum ShortcutAction: String, CaseIterable, Codable {
 
     var sfSymbolName: String {
         switch self {
-        case .toggleNotch:     return "rectangle.and.pencil.and.ellipsis"
-        case .closeNotch:      return "xmark.circle"
-        case .selectPrevious:  return "chevron.up"
-        case .selectNext:      return "chevron.down"
-        case .enterSession:    return "arrow.forward"
-        case .navigateBack:    return "arrow.uturn.left"
-        case .openSettings:    return "gearshape"
+        case .toggleNotch: return "rectangle.and.pencil.and.ellipsis"
+        case .closeNotch: return "xmark.circle"
+        case .selectPrevious: return "chevron.up"
+        case .selectNext: return "chevron.down"
+        case .enterSession: return "arrow.forward"
+        case .navigateBack: return "arrow.uturn.left"
+        case .openSettings: return "gearshape"
         }
     }
 
     var defaultCombinations: [KeyCombination] {
+        let cmd = NSEvent.ModifierFlags.command.rawValue
+        let ctrl = NSEvent.ModifierFlags.control.rawValue
+        func k(_ c: UInt16, _ m: UInt = 0) -> KeyCombination { KeyCombination(keyCode: c, flags: ModifierFlagsWrapper(rawValue: m)) }
         switch self {
-        case .toggleNotch:
-            return [KeyCombination(keyCode: 37, flags: ModifierFlagsWrapper(rawValue: NSEvent.ModifierFlags.command.rawValue | NSEvent.ModifierFlags.control.rawValue))] // ⌃⌘L (keyCode 37 = L)
-        case .closeNotch:
-            return [KeyCombination(keyCode: 53, flags: ModifierFlagsWrapper(rawValue: 0))] // Esc (keyCode 53)
-        case .selectPrevious:
-            return [
-                KeyCombination(keyCode: 35, flags: ModifierFlagsWrapper(rawValue: NSEvent.ModifierFlags.control.rawValue)), // ⌃P
-                KeyCombination(keyCode: 126, flags: ModifierFlagsWrapper(rawValue: 0)), // ↑
-                KeyCombination(keyCode: 40, flags: ModifierFlagsWrapper(rawValue: 0)) // K (vim up)
-            ]
-        case .selectNext:
-            return [
-                KeyCombination(keyCode: 45, flags: ModifierFlagsWrapper(rawValue: NSEvent.ModifierFlags.control.rawValue)), // ⌃N
-                KeyCombination(keyCode: 125, flags: ModifierFlagsWrapper(rawValue: 0)), // ↓
-                KeyCombination(keyCode: 38, flags: ModifierFlagsWrapper(rawValue: 0)) // J (vim down)
-            ]
-        case .enterSession:
-            return [KeyCombination(keyCode: 36, flags: ModifierFlagsWrapper(rawValue: 0))] // Enter
-        case .navigateBack:
-            return [KeyCombination(keyCode: 4, flags: ModifierFlagsWrapper(rawValue: NSEvent.ModifierFlags.control.rawValue))] // ⌃H (keyCode 4 = H)
-        case .openSettings:
-            return [KeyCombination(keyCode: 43, flags: ModifierFlagsWrapper(rawValue: NSEvent.ModifierFlags.command.rawValue))] // ⌘, (keyCode 43 = ,)
+        case .toggleNotch:    return [k(37, cmd | ctrl)]
+        case .closeNotch:     return [k(53)]
+        case .selectPrevious: return [k(35, ctrl), k(126), k(40)]
+        case .selectNext:     return [k(45, ctrl), k(125), k(38)]
+        case .enterSession:   return [k(36)]
+        case .navigateBack:   return [k(4, ctrl)]
+        case .openSettings:   return [k(43, cmd)]
         }
     }
 }
 
-struct ShortcutBindings: Codable {
-    var action: ShortcutAction
-    var combinations: [KeyCombination]
-}
+struct ShortcutBindings: Codable { var action: ShortcutAction; var combinations: [KeyCombination] }
 
-// MARK: - Key Code Helpers
+@MainActor
+final class ShortcutStore: ObservableObject {
+    static let shared = ShortcutStore()
+    @Published var bindings: [ShortcutAction: [KeyCombination]] = [:]
 
-/// Convert a key code to a printable character string (for alphanumeric keys).
-/// Internal so `ShortcutManager` can detect "typing keys" to pass through
-/// when an editable text field is focused.
-func keyCodeToCharacter(_ keyCode: UInt16) -> String? {
-    switch keyCode {
-    case 0:   return "A"
-    case 1:   return "S"
-    case 2:   return "D"
-    case 3:   return "F"
-    case 4:   return "H"
-    case 5:   return "G"
-    case 6:   return "Z"
-    case 7:   return "X"
-    case 8:   return "C"
-    case 9:   return "V"
-    case 11:  return "B"
-    case 12:  return "Q"
-    case 13:  return "W"
-    case 14:  return "E"
-    case 15:  return "R"
-    case 16:  return "Y"
-    case 17:  return "T"
-    case 18:  return "1"
-    case 19:  return "2"
-    case 20:  return "3"
-    case 21:  return "4"
-    case 22:  return "6"
-    case 23:  return "5"
-    case 24:  return "="
-    case 25:  return "9"
-    case 26:  return "7"
-    case 27:  return "-"
-    case 28:  return "8"
-    case 29:  return "0"
-    case 30:  return "]"
-    case 31:  return "O"
-    case 32:  return "U"
-    case 33:  return "["
-    case 34:  return "I"
-    case 35:  return "P"
-    case 37:  return "L"
-    case 38:  return "J"
-    case 39:  return "\""
-    case 40:  return "K"
-    case 41:  return ";"
-    case 42:  return "\\"
-    case 43:  return ","
-    case 44:  return "/"
-    case 45:  return "N"
-    case 46:  return "M"
-    case 47:  return "."
-    case 48:  return "Tab"
-    case 49:  return nil // Space — handled by keyCodeToSymbol
-    case 50:  return "`"
-    case 53:  return nil // Esc — handled by keyCodeToSymbol
-    default:  return nil
+    private init() { load() }
+
+    func load() {
+        guard let data = UserDefaults.standard.data(forKey: AppSettings.shortcutsKey),
+              let decoded = try? JSONDecoder().decode([ShortcutBindings].self, from: data) else {
+            bindings = [:]
+            return
+        }
+        bindings = Dictionary(uniqueKeysWithValues: decoded.map { ($0.action, $0.combinations) })
     }
+
+    func save() {
+        let items = bindings.map { ShortcutBindings(action: $0.key, combinations: $0.value) }
+        if let data = try? JSONEncoder().encode(items) { UserDefaults.standard.set(data, forKey: AppSettings.shortcutsKey) }
+        objectWillChange.send()
+    }
+
+    func combinations(for action: ShortcutAction) -> [KeyCombination] { bindings[action] ?? action.defaultCombinations }
+    func resetToDefaults() { bindings = [:]; save() }
 }
 
-/// Convert a key code to a symbolic name for non-printable keys
-private func keyCodeToSymbol(_ keyCode: UInt16) -> String {
-    switch keyCode {
-    case 53:  return "Esc"
-    case 36:  return "⏎"
-    case 48:  return "⇥"
-    case 49:  return String(localized: "Space")
-    case 51:  return "⌫"
-    case 117: return "⌦"
-    case 123: return "←"
-    case 124: return "→"
-    case 125: return "↓"
-    case 126: return "↑"
-    case 116: return "PgUp"
-    case 121: return "PgDn"
-    case 115: return "Home"
-    case 119: return "End"
-    case 122: return "F1"
-    case 120: return "F2"
-    case 99:  return "F3"
-    case 118: return "F4"
-    case 96:  return "F5"
-    case 97:  return "F6"
-    case 98:  return "F7"
-    case 100: return "F8"
-    case 101: return "F9"
-    case 109: return "F10"
-    case 103: return "F11"
-    case 111: return "F12"
-    default:  return String(localized: "Key\(Int(keyCode))")
-    }
-}
+private let printableKeyMap: [UInt16: String] = [
+    0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X", 8: "C", 9: "V", 11: "B",
+    12: "Q", 13: "W", 14: "E", 15: "R", 16: "Y", 17: "T", 18: "1", 19: "2", 20: "3", 21: "4",
+    22: "6", 23: "5", 24: "=", 25: "9", 26: "7", 27: "-", 28: "8", 29: "0", 30: "]", 31: "O",
+    32: "U", 33: "[", 34: "I", 35: "P", 37: "L", 38: "J", 39: "\"", 40: "K", 41: ";", 42: "\\",
+    43: ",", 44: "/", 45: "N", 46: "M", 47: ".", 48: "Tab", 50: "`"
+]
+
+func keyCodeToCharacter(_ keyCode: UInt16) -> String? { printableKeyMap[keyCode] }

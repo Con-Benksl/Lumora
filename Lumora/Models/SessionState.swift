@@ -8,6 +8,10 @@ import Foundation
 struct UsageInfo: Equatable, Sendable {
     var inputTokens: Int = 0
     var outputTokens: Int = 0
+    nonisolated init(inputTokens: Int = 0, outputTokens: Int = 0) {
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+    }
 
     nonisolated var totalTokens: Int { inputTokens + outputTokens }
 
@@ -42,6 +46,8 @@ struct ConversationInfo: Equatable, Sendable {
     var lastUserMessageDate: Date?
     var usage: UsageInfo = UsageInfo()
     var recentTurns: [PreviewTurn] = []
+
+    nonisolated init() {}
 }
 
 struct SessionState: Equatable, Identifiable, Sendable {
