@@ -19,11 +19,13 @@ enum NotchOpenReason {
 
 enum NotchContentType: Equatable {
     case home
+    case telemetry
     case inspect(SessionState)
 
     var id: String {
         switch self {
         case .home: return "home"
+        case .telemetry: return "telemetry"
         case .inspect(let session): return "inspect-\(session.sessionId)"
         }
     }
@@ -41,6 +43,7 @@ final class NotchViewModel: ObservableObject {
     @Published var homeShowsMusic: Bool = false
     @Published var homeShowsTelemetry: Bool = true
     @Published var isCompactRibbonStyle: Bool = false
+    @Published var telemetryStyle: TelemetryDashboardStyle = .bentoPulse
 
     @Published var animatedTopCornerRadius: CGFloat = 6
     @Published var animatedBottomCornerRadius: CGFloat = 14
@@ -82,6 +85,13 @@ final class NotchViewModel: ObservableObject {
         case .inspect:
             width = min(screenRect.width * 0.46, 548)
             height = 390
+        case .telemetry:
+            width = min(screenRect.width * 0.45, 532)
+            switch telemetryStyle {
+            case .bentoPulse:    height = headerHeight + 186
+            case .segmentedDeck: height = headerHeight + 148
+            case .arcRings:      height = headerHeight + 136
+            }
         case .home:
             // Includes 16pt concave shoulder inset + 20pt breathing margin per side (= 72pt total)
             width = min(screenRect.width * 0.44, 516)
@@ -273,6 +283,12 @@ final class NotchViewModel: ObservableObject {
     func inspect(_ session: SessionState) {
         withAnimation(.spring(duration: 0.30, bounce: 0.12)) {
             contentType = .inspect(session)
+        }
+    }
+
+    func toggleTelemetry() {
+        withAnimation(.spring(duration: 0.32, bounce: 0.08)) {
+            contentType = (contentType == .telemetry) ? .home : .telemetry
         }
     }
 

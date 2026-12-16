@@ -21,6 +21,7 @@ struct NotchView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage(AppSettings.notchAppearanceStyleKey) private var appearanceStyleRaw = NotchAppearanceStyle.geminiPlasma.rawValue
+    @AppStorage(AppSettings.telemetryDashboardStyleKey) private var telemetryStyleRaw = TelemetryDashboardStyle.bentoPulse.rawValue
     @AppStorage(AppSettings.musicEdgeGlowEnabledKey) private var musicEdgeGlowEnabled = true
     @AppStorage(AppSettings.vibeGlowEnabledKey) private var vibeGlowEnabled = true
     @AppStorage(AppSettings.performanceMonitorEnabledKey) private var telemetryEnabled = true
@@ -142,8 +143,17 @@ struct NotchView: View {
         }
         .onChange(of: viewModel.status) { _, newStatus in
             performanceMonitor.setActive(newStatus == .opened && telemetryEnabled)
+            performanceMonitor.setDetailedActive(newStatus == .opened && viewModel.contentType == .telemetry)
             if newStatus == .opened && (viewModel.openReason == .click || viewModel.openReason == .hover || viewModel.openReason == .keyboard) {
                 waitingTimestamps.removeAll()
+            }
+        }
+        .onChange(of: viewModel.contentType) { _, newType in
+            performanceMonitor.setDetailedActive(viewModel.status == .opened && newType == .telemetry)
+        }
+        .onChange(of: telemetryStyleRaw) { _, raw in
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.08)) {
+                viewModel.telemetryStyle = TelemetryDashboardStyle.resolve(raw)
             }
         }
         .onChange(of: telemetryEnabled) { _, enabled in
@@ -319,16 +329,35 @@ struct NotchView: View {
         let s = performanceMonitor.snapshot
         let cpu = "\(Int((s.cpuUsage * 100).rounded()))%"
         let bat = s.batteryLevel.map { "\(Int(($0 * 100).rounded()))%" } ?? "AC"
-        return HStack(spacing: 6) {
-            Text(cpu)
-                .foregroundStyle(s.cpuUsage > 0.7 ? ObsidianTheme.amber : Color.white.opacity(0.46))
-            Text("·")
-                .foregroundStyle(Color.white.opacity(0.22))
-            Text(bat)
-                .foregroundStyle(s.isCharging ? ObsidianTheme.emerald : Color.white.opacity(0.46))
+        let isTelemetryOpen = viewModel.contentType == .telemetry
+        return Button {
+            viewModel.toggleTelemetry()
+        } label: {
+            HStack(spacing: 5) {
+                Text(cpu)
+                    .foregroundStyle(s.cpuUsage > 0.7 ? ObsidianTheme.amber : (isTelemetryOpen ? ObsidianTheme.geminiCyan : Color.white.opacity(0.60)))
+                Text("·")
+                    .foregroundStyle(Color.white.opacity(0.24))
+                Text(bat)
+                    .foregroundStyle(s.isCharging ? ObsidianTheme.emerald : Color.white.opacity(0.60))
+                Image(systemName: isTelemetryOpen ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(isTelemetryOpen ? ObsidianTheme.geminiViolet : Color.white.opacity(0.32))
+            }
+            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+            .monospacedDigit()
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+                Capsule().fill(isTelemetryOpen ? ObsidianTheme.geminiViolet.opacity(0.22) : Color.white.opacity(0.06))
+            )
+            .overlay(
+                Capsule().strokeBorder(isTelemetryOpen ? ObsidianTheme.geminiViolet.opacity(0.50) : Color.clear, lineWidth: 0.6)
+            )
+            .contentShape(Capsule())
         }
-        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-        .monospacedDigit()
+        .buttonStyle(TactileScaleButtonStyle())
+        .help(l10n.t("点击展开硬件监控详情", "Toggle System Telemetry"))
     }
 
     // MARK: - Expanded Body (Style A Borderless Vertical vs Style B Editorial Wide Split)
@@ -386,6 +415,12 @@ struct NotchView: View {
                 .transition(.opacity.animation(.easeInOut(duration: 0.22)))
             }
 
+        case .telemetry:
+            TelemetryDashboardView(
+                monitor: performanceMonitor,
+                viewModel: viewModel
+            )
+
         case .inspect(let session):
             SessionInspectorView(
                 initialSession: session,
@@ -421,6 +456,7 @@ struct NotchView: View {
         viewModel.homeShowsMusic = musicManager.isVisible
         viewModel.homeShowsTelemetry = telemetryEnabled
         viewModel.isCompactRibbonStyle = (appearanceStyle == .prismRibbon)
+        viewModel.telemetryStyle = TelemetryDashboardStyle.resolve(telemetryStyleRaw)
     }
 
     private func syncActivityCoordinator() {

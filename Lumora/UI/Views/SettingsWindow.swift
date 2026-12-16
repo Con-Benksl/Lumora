@@ -156,6 +156,7 @@ struct LumoraSettingsView: View {
 
 private struct AppearanceSettingsTab: View {
     @AppStorage(AppSettings.notchAppearanceStyleKey) private var styleRaw = NotchAppearanceStyle.geminiPlasma.rawValue
+    @AppStorage(AppSettings.telemetryDashboardStyleKey) private var telemetryStyleRaw = TelemetryDashboardStyle.bentoPulse.rawValue
     @AppStorage(AppSettings.musicEdgeGlowEnabledKey) private var musicGlow = true
     @AppStorage(AppSettings.vibeGlowEnabledKey) private var vibeGlow = true
     @AppStorage(AppSettings.performanceMonitorEnabledKey) private var telemetry = true
@@ -214,6 +215,23 @@ private struct AppearanceSettingsTab: View {
 
                 // Display, Language, Sound & System
                 VStack(spacing: 0) {
+                    HStack {
+                        Label(l10n.t("硬件看板风格", "Telemetry Style"), systemImage: "chart.xyaxis.line")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.9))
+                        Spacer()
+                        Picker("", selection: $telemetryStyleRaw) {
+                            ForEach(TelemetryDashboardStyle.allCases) { item in
+                                Text(item.fullTitle(isChinese: l10n.isChinese)).tag(item.rawValue)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 150)
+                    }
+                    .padding(.horizontal, 13).padding(.vertical, 9)
+
+                    rowDivider
+
                     HStack {
                         Label(l10n.t("界面语言", "Language"), systemImage: "globe")
                             .font(.system(size: 12.5, weight: .medium))
@@ -308,6 +326,12 @@ private struct AppearanceSettingsTab: View {
         }
         .onAppear {
             screenSelector.refreshScreens()
+            accessibilityGranted = AXIsProcessTrusted()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            accessibilityGranted = AXIsProcessTrusted()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             accessibilityGranted = AXIsProcessTrusted()
         }
     }

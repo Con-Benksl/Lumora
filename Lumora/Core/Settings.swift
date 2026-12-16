@@ -64,11 +64,40 @@ enum NotchAppearanceStyle: String, CaseIterable, Identifiable {
     }
 }
 
+enum TelemetryDashboardStyle: String, CaseIterable, Identifiable {
+    case bentoPulse
+    case segmentedDeck
+    case arcRings
+
+    nonisolated var id: String { rawValue }
+
+    nonisolated static func resolve(_ raw: String) -> TelemetryDashboardStyle {
+        TelemetryDashboardStyle(rawValue: raw) ?? .bentoPulse
+    }
+
+    func shortTitle(isChinese: Bool) -> String {
+        switch self {
+        case .bentoPulse:    return isChinese ? "总览" : "Bento"
+        case .segmentedDeck: return isChinese ? "分段" : "Deck"
+        case .arcRings:      return isChinese ? "环表" : "Rings"
+        }
+    }
+
+    func fullTitle(isChinese: Bool) -> String {
+        switch self {
+        case .bentoPulse:    return isChinese ? "极简流光总览" : "Obsidian Bento"
+        case .segmentedDeck: return isChinese ? "分段深潜（含进程）" : "Segmented Deck"
+        case .arcRings:      return isChinese ? "双环极客仪表" : "Arc Ring Studio"
+        }
+    }
+}
+
 enum AppSettings {
     private nonisolated(unsafe) static let defaults = UserDefaults.standard
 
     nonisolated static let appLanguageKey = "appLanguage"
     nonisolated static let notchAppearanceStyleKey = "notchAppearanceStyle"
+    nonisolated static let telemetryDashboardStyleKey = "telemetryDashboardStyle"
     nonisolated static let musicEdgeGlowEnabledKey = "musicEdgeGlowEnabled"
     nonisolated static let vibeGlowEnabledKey = "vibeGlowEnabled"
     nonisolated static let performanceMonitorEnabledKey = "performanceMonitorEnabled"
@@ -92,6 +121,7 @@ enum AppSettings {
         defaults.register(defaults: [
             appLanguageKey: "system",
             notchAppearanceStyleKey: NotchAppearanceStyle.geminiPlasma.rawValue,
+            telemetryDashboardStyleKey: TelemetryDashboardStyle.bentoPulse.rawValue,
             musicEdgeGlowEnabledKey: true,
             vibeGlowEnabledKey: true,
             performanceMonitorEnabledKey: true,
