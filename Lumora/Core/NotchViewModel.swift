@@ -90,7 +90,7 @@ final class NotchViewModel: ObservableObject {
             } else {
                 let musicH: CGFloat = homeShowsMusic ? 86 : 0
                 let sessionsH: CGFloat = homeSessionCount > 0
-                    ? min(CGFloat(homeSessionCount), 3.0) * 44 + 6
+                    ? min(CGFloat(homeSessionCount), 3.0) * 30 - 2
                     : (homeShowsMusic ? 24 : 36)
                 height = headerHeight + 28 + musicH + sessionsH
             }

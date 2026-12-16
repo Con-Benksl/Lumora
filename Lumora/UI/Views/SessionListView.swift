@@ -83,7 +83,7 @@ struct SessionListView: View {
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: min(CGFloat(sortedInstances.count) * 44, 150))
+                .frame(maxHeight: min(CGFloat(sortedInstances.count) * 30, 96))
             }
         }
     }
@@ -260,9 +260,12 @@ private struct BorderlessSessionRow: View {
                             .lineLimit(1)
                     }
                 } else if let msg = session.lastMessage, !msg.isEmpty {
-                    Text("· \(msg)")
+                    let isDuplicate = msg == session.displayTitle
+                        || msg.hasPrefix(session.displayTitle)
+                        || session.displayTitle.hasPrefix(msg)
+                    Text(isDuplicate ? "· \(session.provider.displayName)" : "· \(msg)")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(Color.white.opacity(0.46))
+                        .foregroundStyle(Color.white.opacity(0.42))
                         .lineLimit(1)
                 }
             }
