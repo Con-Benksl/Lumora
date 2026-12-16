@@ -80,10 +80,9 @@ struct NotchView: View {
     private var desiredExpansionWidth: CGFloat { 0 }
     private var expansionWidth: CGFloat { 0 }
 
-    /// Tiny 3pt live-pixel outset around the dead physical notch cutout so the rainbow pulse rim shines cleanly.
-    private var closedAuraOutset: CGFloat {
-        showClosedAura ? 3.0 : 0
-    }
+    /// Closed state strictly equals the physical MacBook notch — LiquidAuraEdge projects soft
+    /// glass-blurred light outward around it without enlarging the black notch body at all!
+    private var closedAuraOutset: CGFloat { 0 }
 
     private var notchSize: CGSize {
         switch viewModel.status {

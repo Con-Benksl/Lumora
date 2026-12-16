@@ -174,12 +174,57 @@ struct GeminiHardwareCore: View {
     }
 }
 
-// MARK: - Pure-SwiftUI Locked-Geometry Rainbow Border + Outer Halo
+// MARK: - Liquid-Glass Outward Aura Edge (Animatable, Zero Hard Wire!)
+
+private struct LiquidAuraEdge: Shape {
+    var topCornerRadius: CGFloat
+    var bottomCornerRadius: CGFloat
+    var outwardOffset: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { .init(topCornerRadius, bottomCornerRadius) }
+        set {
+            topCornerRadius = newValue.first
+            bottomCornerRadius = newValue.second
+        }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let topY = rect.minY
+        let bottomY = rect.maxY + outwardOffset
+        let leftX = rect.minX + topCornerRadius - outwardOffset
+        let rightX = rect.maxX - topCornerRadius + outwardOffset
+
+        path.move(to: CGPoint(x: rect.maxX + outwardOffset, y: topY))
+        path.addQuadCurve(
+            to: CGPoint(x: rightX, y: topY + topCornerRadius),
+            control: CGPoint(x: rightX, y: topY)
+        )
+        path.addLine(to: CGPoint(x: rightX, y: bottomY - bottomCornerRadius))
+        path.addQuadCurve(
+            to: CGPoint(x: rightX - bottomCornerRadius, y: bottomY),
+            control: CGPoint(x: rightX, y: bottomY)
+        )
+        path.addLine(to: CGPoint(x: leftX + bottomCornerRadius, y: bottomY))
+        path.addQuadCurve(
+            to: CGPoint(x: leftX, y: bottomY - bottomCornerRadius),
+            control: CGPoint(x: leftX, y: bottomY)
+        )
+        path.addLine(to: CGPoint(x: leftX, y: topY + topCornerRadius))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX - outwardOffset, y: topY),
+            control: CGPoint(x: leftX, y: topY)
+        )
+        return path
+    }
+}
+
+// MARK: - Pure-SwiftUI Locked-Geometry Liquid-Glass Gemini Pulse Halo
 //
-// CRITICAL: Uses pure SwiftUI Shape.stroke(AngularGradient / LinearGradient)
-// with ZERO NSViewRepresentable and ZERO conditional view teardown.
-// That guarantees the crisp rainbow rim AND blurred outer plasma halo
-// expand and retract in exact pixel-lockstep with NotchShape at 120Hz!
+// Combines the original VibeSurroundGlow's soft, melted dual-blur liquid aura
+// (zero harsh wire!) with 100% pure-SwiftUI Animatable geometry so it blooms
+// and retracts in exact pixel-lockstep with NotchShape.
 
 struct GeminiLockedBorderAndAura: View {
     let style: NotchAppearanceStyle
@@ -191,6 +236,18 @@ struct GeminiLockedBorderAndAura: View {
     let bottomRadius: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private let glowPadding: CGFloat = 44
+
+    // Soft pastel-luminous liquid Gemini spectrum (no harsh neon wire!)
+    private static let liquidGeminiColors: [Color] = [
+        Color(red: 0.24, green: 0.78, blue: 1.00), // Liquid Ice Cyan
+        Color(red: 0.32, green: 0.54, blue: 1.00), // Gemini Sapphire
+        Color(red: 0.76, green: 0.42, blue: 1.00), // Liquid Amethyst
+        Color(red: 1.00, green: 0.42, blue: 0.68), // Rose Quartz
+        Color(red: 0.34, green: 0.92, blue: 0.74), // Aurora Mint
+        Color(red: 0.24, green: 0.78, blue: 1.00), // Wrap smoothly
+    ]
+
     private var isVisible: Bool {
         switch style {
         case .geminiPlasma, .prismRibbon:
@@ -201,32 +258,24 @@ struct GeminiLockedBorderAndAura: View {
     }
 
     var body: some View {
-        let edge = NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
         let shouldTick = (isVisible || isClosing) && !reduceMotion && style != .pureBlack
 
-        TimelineView(.animation(minimumInterval: shouldTick ? 1.0 / 24.0 : 1.0)) { timeline in
+        // 15fps on a dreamy 7.2s liquid cycle looks silky-smooth while keeping CPU very low!
+        TimelineView(.animation(minimumInterval: shouldTick ? 1.0 / 15.0 : 1.0)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
-            let period = isFast ? 3.2 : 5.0
-            let angle = Angle.degrees(shouldTick ? (t / period).truncatingRemainder(dividingBy: 1.0) * 360.0 : 0)
-            let breath = shouldTick ? (sin(t * 2.2) * 0.5 + 0.5) : 0.6
-            let shift = CGFloat(shouldTick ? (t * 0.30).truncatingRemainder(dividingBy: 1.0) : 0)
+            let period = isFast ? 4.4 : 7.2
+            let angle = Angle.degrees(shouldTick ? -(t / period).truncatingRemainder(dividingBy: 1.0) * 360.0 : 0)
+            let breath = shouldTick ? (sin(t * 1.6) * 0.5 + 0.5) : 0.6
+            let shift = CGFloat(shouldTick ? (t * 0.22).truncatingRemainder(dividingBy: 1.0) : 0)
 
             let conic = AngularGradient(
-                colors: ObsidianTheme.geminiColors,
+                colors: Self.liquidGeminiColors,
                 center: .center,
                 angle: angle
             )
 
             let ribbon = LinearGradient(
-                colors: [
-                    ObsidianTheme.geminiBlue,
-                    ObsidianTheme.geminiViolet,
-                    ObsidianTheme.geminiPink,
-                    ObsidianTheme.geminiCoral,
-                    ObsidianTheme.geminiCyan,
-                    ObsidianTheme.geminiBlue,
-                    ObsidianTheme.geminiViolet,
-                ],
+                colors: Self.liquidGeminiColors + [Self.liquidGeminiColors[1], Self.liquidGeminiColors[2]],
                 startPoint: UnitPoint(x: -1.0 + shift * 2.0, y: 0.5),
                 endPoint: UnitPoint(x: 1.0 + shift * 2.0, y: 0.5)
             )
@@ -234,51 +283,85 @@ struct GeminiLockedBorderAndAura: View {
             ZStack {
                 switch style {
                 case .geminiPlasma:
-                    // Zero-blur multi-pass Metal vector pulse halo (extra luminous rhythmic pulse when closed!)
-                    edge
-                        .stroke(conic, style: StrokeStyle(lineWidth: isOpened ? 11 : 10, lineCap: .round, lineJoin: .round))
-                        .opacity(isVisible ? (isOpened ? (0.09 + breath * 0.08) : (0.12 + breath * 0.16)) : 0)
+                    // Layer 1: Wide dreamy liquid-glass outer mist (exact VibeSurroundGlow softness!)
+                    LiquidAuraEdge(
+                        topCornerRadius: topRadius,
+                        bottomCornerRadius: bottomRadius,
+                        outwardOffset: isOpened ? 7 : 9
+                    )
+                    .stroke(conic, style: StrokeStyle(lineWidth: isOpened ? 16 : 18, lineCap: .round, lineJoin: .round))
+                    .padding(glowPadding)
+                    .blur(radius: 16)
+                    .opacity(isVisible ? (0.28 + breath * 0.16) : 0)
 
-                    edge
-                        .stroke(conic, style: StrokeStyle(lineWidth: isOpened ? 5.5 : 5.0, lineCap: .round, lineJoin: .round))
-                        .opacity(isVisible ? (isOpened ? (0.20 + breath * 0.14) : (0.24 + breath * 0.24)) : 0)
+                    // Layer 2: Soft melted inner liquid glow (blurred — zero harsh wire edge!)
+                    LiquidAuraEdge(
+                        topCornerRadius: topRadius,
+                        bottomCornerRadius: bottomRadius,
+                        outwardOffset: 2.5
+                    )
+                    .stroke(conic, style: StrokeStyle(lineWidth: 6.5, lineCap: .round, lineJoin: .round))
+                    .padding(glowPadding)
+                    .blur(radius: 4.0)
+                    .opacity(isVisible ? (0.44 + breath * 0.22) : 0)
 
-                    edge
-                        .stroke(conic, style: StrokeStyle(lineWidth: isOpened ? 1.8 : 2.0, lineCap: .round, lineJoin: .round))
-                        .opacity(isVisible ? (isOpened ? 0.96 : (0.68 + breath * 0.32)) : 0)
-
-                case .prismRibbon:
-                    edge
+                    // Delicate whisper-thin glass specular sheen ONLY when expanded
+                    NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
                         .stroke(
-                            LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.05), .clear], startPoint: .top, endPoint: .bottom),
-                            lineWidth: 0.85
+                            LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.05)], startPoint: .top, endPoint: .bottom),
+                            lineWidth: 0.65
                         )
+                        .padding(glowPadding)
                         .opacity(isOpened ? 1 : 0)
 
-                    edge
-                        .stroke(ribbon, style: StrokeStyle(lineWidth: isOpened ? 9 : 8, lineCap: .round))
-                        .mask(
-                            LinearGradient(colors: [.clear, .clear, .white.opacity(0.6), .white], startPoint: .top, endPoint: .bottom)
-                        )
-                        .opacity(isVisible ? (0.16 + breath * 0.22) : 0)
+                case .prismRibbon:
+                    // Dreamy melted bottom liquid prism wave
+                    LiquidAuraEdge(
+                        topCornerRadius: topRadius,
+                        bottomCornerRadius: bottomRadius,
+                        outwardOffset: 6
+                    )
+                    .stroke(ribbon, style: StrokeStyle(lineWidth: 16, lineCap: .round))
+                    .mask(
+                        LinearGradient(colors: [.clear, .clear, .white.opacity(0.65), .white], startPoint: .top, endPoint: .bottom)
+                    )
+                    .padding(glowPadding)
+                    .blur(radius: 14)
+                    .opacity(isVisible ? (0.34 + breath * 0.20) : 0)
 
-                    edge
-                        .stroke(ribbon, style: StrokeStyle(lineWidth: isOpened ? 2.4 : 2.2, lineCap: .round))
-                        .mask(
-                            LinearGradient(colors: [.clear, .clear, .white.opacity(0.75), .white], startPoint: .top, endPoint: .bottom)
+                    LiquidAuraEdge(
+                        topCornerRadius: topRadius,
+                        bottomCornerRadius: bottomRadius,
+                        outwardOffset: 2
+                    )
+                    .stroke(ribbon, style: StrokeStyle(lineWidth: 5.5, lineCap: .round))
+                    .mask(
+                        LinearGradient(colors: [.clear, .clear, .white.opacity(0.75), .white], startPoint: .top, endPoint: .bottom)
+                    )
+                    .padding(glowPadding)
+                    .blur(radius: 3.0)
+                    .opacity(isVisible ? (0.54 + breath * 0.24) : 0)
+
+                    NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
+                        .stroke(
+                            LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.04), .clear], startPoint: .top, endPoint: .bottom),
+                            lineWidth: 0.65
                         )
-                        .opacity(isVisible ? (isOpened ? 0.98 : (0.72 + breath * 0.28)) : 0)
+                        .padding(glowPadding)
+                        .opacity(isOpened ? 1 : 0)
 
                 case .pureBlack:
-                    edge
+                    NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
                         .stroke(
                             LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.06)], startPoint: .top, endPoint: .bottom),
                             lineWidth: 0.75
                         )
+                        .padding(glowPadding)
                         .opacity(isOpened ? 1 : 0)
                 }
             }
         }
+        .padding(-glowPadding)
         .allowsHitTesting(false)
     }
 }
