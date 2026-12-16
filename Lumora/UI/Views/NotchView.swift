@@ -171,7 +171,9 @@ struct NotchView: View {
             viewModel.closedNotchExpansionWidth = width
         }
         .onChange(of: appearanceStyleRaw) { _, _ in
-            syncLayoutFlags()
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.06)) {
+                syncLayoutFlags()
+            }
         }
     }
 
@@ -208,8 +210,9 @@ struct NotchView: View {
         }
         // Strictly clip inner content inside the morphing top-center notch silhouette
         .clipShape(panelShape)
-        // 100% pure-SwiftUI locked-geometry rainbow rim + outer plasma halo (moves in exact 120Hz lockstep!)
-        .overlay {
+        // Liquid-glass rainbow aura sits cleanly BEHIND the pitch-black hardware shell so it
+        // blooms purely outward and never overlaps or clashes with the resizing black frame.
+        .background {
             GeminiLockedBorderAndAura(
                 style: appearanceStyle,
                 isOpened: viewModel.status == .opened,
@@ -220,6 +223,26 @@ struct NotchView: View {
                 bottomRadius: viewModel.animatedBottomCornerRadius
             )
         }
+        // Whisper-thin glass specular rim stays crisp in front along the notch edge
+        .overlay {
+            NotchBottomEdge(
+                topCornerRadius: viewModel.animatedTopCornerRadius,
+                bottomCornerRadius: viewModel.animatedBottomCornerRadius
+            )
+            .stroke(
+                LinearGradient(
+                    colors: [
+                        Color.white.opacity(appearanceStyle == .pureBlack ? 0.18 : 0.14),
+                        Color.white.opacity(0.05)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.7
+            )
+            .opacity(viewModel.status == .opened ? 1 : 0)
+            .allowsHitTesting(false)
+        }
         .shadow(
             color: viewModel.status == .opened ? Color.black.opacity(0.58) : (isHovering ? Color.black.opacity(0.28) : .clear),
             radius: viewModel.status == .opened ? 24 : 8,
@@ -229,7 +252,6 @@ struct NotchView: View {
             reduceMotion ? nil : (viewModel.status == .opened ? .panelOpen : .panelClose),
             value: viewModel.status
         )
-        .animation(reduceMotion ? nil : .notchMorph, value: appearanceStyleRaw)
         .animation(reduceMotion ? nil : .notchMorph, value: expansionWidth)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isBouncing)
         .contentShape(panelShape)
@@ -379,7 +401,7 @@ struct NotchView: View {
         let all = NotchAppearanceStyle.availableCases
         guard let idx = all.firstIndex(of: appearanceStyle) else { return }
         let next = all[(idx + 1) % all.count]
-        withAnimation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.08)) {
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.06)) {
             appearanceStyleRaw = next.rawValue
             viewModel.isCompactRibbonStyle = (next == .prismRibbon)
         }

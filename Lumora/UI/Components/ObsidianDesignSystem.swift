@@ -237,6 +237,7 @@ struct GeminiLockedBorderAndAura: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isSpinning = false
     @State private var isBreathing = false
+    @State private var preserveRibbonMask = false
 
     private let glowPadding: CGFloat = 44
 
@@ -258,96 +259,100 @@ struct GeminiLockedBorderAndAura: View {
         }
     }
 
-    private var isRibbonOnly: Bool {
-        style == .prismRibbon
+    /// Keeps the bottom-ribbon mask locked while fading out from Prism Ribbon → Pure OLED,
+    /// preventing the upper sides from flaring back up during fade-out.
+    private var effectiveRibbonStyle: Bool {
+        switch style {
+        case .prismRibbon: return true
+        case .geminiPlasma: return false
+        case .pureBlack: return preserveRibbonMask
+        }
     }
 
     var body: some View {
         // When opened in Prism Ribbon style, focus the aura along the bottom edge;
         // when closed (32pt physical notch), keep the full rim vivid so the pulse never fades away.
-        let isOpenedRibbon = isRibbonOnly && isOpened
-        let s0: Double = isOpenedRibbon ? 0.0 : (isRibbonOnly ? 0.55 : 1.0)
-        let s1: Double = isOpenedRibbon ? 0.0 : (isRibbonOnly ? 0.88 : 1.0)
+        let isOpenedRibbon = effectiveRibbonStyle && isOpened
+        let s0: Double = isOpenedRibbon ? 0.0 : (effectiveRibbonStyle ? 0.55 : 1.0)
+        let s1: Double = isOpenedRibbon ? 0.0 : (effectiveRibbonStyle ? 0.88 : 1.0)
         let s2: Double = isOpenedRibbon ? 0.26 : 1.0
 
-        let outerOpacity: Double = isOpened ? 0.44 : 0.62
-        let innerOpacity: Double = isOpened ? 0.64 : 0.84
+        // Slightly richer because the aura renders cleanly BEHIND the pitch-black OLED hardware core.
+        let outerOpacity: Double = isOpened ? 0.50 : 0.68
+        let innerOpacity: Double = isOpened ? 0.72 : 0.90
 
+        // Unified 2-pass liquid-glass halo (runs 100% on CoreAnimation GPU at 120Hz!)
         ZStack {
-            // Unified 2-pass liquid-glass halo (runs 100% on CoreAnimation GPU at 120Hz!)
-            ZStack {
-                // Layer 1: Wide dreamy liquid-glass outer mist
-                rotatingSpectrum
-                    .mask {
-                        LiquidAuraEdge(
-                            topCornerRadius: topRadius,
-                            bottomCornerRadius: bottomRadius,
-                            outwardOffset: 8.5
-                        )
-                        .stroke(.white, style: StrokeStyle(lineWidth: 16, lineCap: .round, lineJoin: .round))
-                        .padding(glowPadding)
-                    }
-                    .blur(radius: 14)
-                    .opacity(outerOpacity)
+            // Layer 1: Wide dreamy liquid-glass outer mist
+            rotatingSpectrum
+                .mask {
+                    LiquidAuraEdge(
+                        topCornerRadius: topRadius,
+                        bottomCornerRadius: bottomRadius,
+                        outwardOffset: 9.0
+                    )
+                    .stroke(.white, style: StrokeStyle(lineWidth: 18, lineCap: .round, lineJoin: .round))
+                    .padding(glowPadding)
+                }
+                .blur(radius: 14)
+                .opacity(outerOpacity)
 
-                // Layer 2: Soft melted inner liquid glow (zero harsh wire!)
-                rotatingSpectrum
-                    .mask {
-                        LiquidAuraEdge(
-                            topCornerRadius: topRadius,
-                            bottomCornerRadius: bottomRadius,
-                            outwardOffset: 2.8
-                        )
-                        .stroke(.white, style: StrokeStyle(lineWidth: 7.0, lineCap: .round, lineJoin: .round))
-                        .padding(glowPadding)
-                    }
-                    .blur(radius: 4.0)
-                    .opacity(innerOpacity)
-            }
-            // Smoothly shapes between Full-Surround (Style A) and Bottom-Prism-Ribbon (Style B)
-            .mask {
-                LinearGradient(
-                    stops: [
-                        .init(color: .white.opacity(s0), location: 0.00),
-                        .init(color: .white.opacity(s1), location: 0.32),
-                        .init(color: .white.opacity(s2), location: 0.54),
-                        .init(color: .white, location: 0.72),
-                        .init(color: .white, location: 1.00),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
-            .opacity(auraVisible ? 1 : 0)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.34), value: style)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: auraVisible)
-            .opacity((isBreathing && !reduceMotion) ? 0.80 : 1.0)
-            .animation(
-                (isBreathing && !reduceMotion)
-                    ? .easeInOut(duration: 2.0).repeatForever(autoreverses: true)
-                    : .default,
-                value: isBreathing
-            )
-
-            // Whisper-thin glass specular edge when expanded
-            NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
-                .stroke(
-                    LinearGradient(
-                        colors: [Color.white.opacity(style == .pureBlack ? 0.18 : 0.14), Color.white.opacity(0.05)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.7
-                )
-                .padding(glowPadding)
-                .opacity(isOpened ? 1 : 0)
+            // Layer 2: Soft melted inner liquid glow tucked seamlessly under the black rim
+            rotatingSpectrum
+                .mask {
+                    LiquidAuraEdge(
+                        topCornerRadius: topRadius,
+                        bottomCornerRadius: bottomRadius,
+                        outwardOffset: 3.5
+                    )
+                    .stroke(.white, style: StrokeStyle(lineWidth: 8.5, lineCap: .round, lineJoin: .round))
+                    .padding(glowPadding)
+                }
+                .blur(radius: 4.5)
+                .opacity(innerOpacity)
         }
+        // Smoothly shapes between Full-Surround (Style A) and Bottom-Prism-Ribbon (Style B)
+        .mask {
+            LinearGradient(
+                stops: [
+                    .init(color: .white.opacity(s0), location: 0.00),
+                    .init(color: .white.opacity(s1), location: 0.32),
+                    .init(color: .white.opacity(s2), location: 0.54),
+                    .init(color: .white, location: 0.72),
+                    .init(color: .white, location: 1.00),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: effectiveRibbonStyle)
+        // Fast, clean dissolve when turning off (→ Pure OLED) so it never fights the resizing black box
+        .opacity(auraVisible ? 1 : 0)
+        .animation(
+            reduceMotion ? nil : (auraVisible ? .easeOut(duration: 0.28) : .easeOut(duration: 0.14)),
+            value: auraVisible
+        )
+        .opacity((isBreathing && !reduceMotion) ? 0.80 : 1.0)
+        .animation(
+            (isBreathing && !reduceMotion)
+                ? .easeInOut(duration: 2.0).repeatForever(autoreverses: true)
+                : .default,
+            value: isBreathing
+        )
         .padding(-glowPadding)
         .allowsHitTesting(false)
         .onAppear {
+            if style != .pureBlack {
+                preserveRibbonMask = (style == .prismRibbon)
+            }
             guard !reduceMotion else { return }
             isSpinning = true
             isBreathing = true
+        }
+        .onChange(of: style) { _, newStyle in
+            if newStyle != .pureBlack {
+                preserveRibbonMask = (newStyle == .prismRibbon)
+            }
         }
         .onChange(of: reduceMotion) { _, reduced in
             isSpinning = !reduced
