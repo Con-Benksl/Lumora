@@ -10,6 +10,7 @@ import SwiftUI
 
 struct MusicCardView: View {
     @ObservedObject var musicManager: MusicManager
+    @ObservedObject private var l10n = LocalizationManager.shared
     var compactHorizontal: Bool = false
     let onOpenSourceApp: () -> Void
 
@@ -72,7 +73,7 @@ struct MusicCardView: View {
                     systemName: "backward.fill",
                     size: 27,
                     iconSize: 10,
-                    helpText: "Previous (⌃⌘←)",
+                    helpText: l10n.t("上一首 (⌃⌘←)", "Previous (⌃⌘←)"),
                     action: musicManager.previousTrack
                 )
 
@@ -81,7 +82,7 @@ struct MusicCardView: View {
                     size: 36,
                     iconSize: 13,
                     prominent: true,
-                    helpText: "Play / Pause (Space)",
+                    helpText: l10n.t("播放 / 暂停 (空格)", "Play / Pause (Space)"),
                     action: { musicManager.togglePlayPause(displayedTime: displayedElapsedTime(at: Date())) }
                 )
 
@@ -89,7 +90,7 @@ struct MusicCardView: View {
                     systemName: "forward.fill",
                     size: 27,
                     iconSize: 10,
-                    helpText: "Next (⌃⌘→)",
+                    helpText: l10n.t("下一首 (⌃⌘→)", "Next (⌃⌘→)"),
                     action: musicManager.nextTrack
                 )
             }
@@ -120,7 +121,7 @@ struct MusicCardView: View {
                         systemName: "backward.fill",
                         size: 24,
                         iconSize: 9,
-                        helpText: "Previous (⌃⌘←)",
+                        helpText: l10n.t("上一首 (⌃⌘←)", "Previous (⌃⌘←)"),
                         action: musicManager.previousTrack
                     )
                     GlassCircleButton(
@@ -128,14 +129,14 @@ struct MusicCardView: View {
                         size: 29,
                         iconSize: 11,
                         prominent: true,
-                        helpText: "Play / Pause (Space)",
+                        helpText: l10n.t("播放 / 暂停 (空格)", "Play / Pause (Space)"),
                         action: { musicManager.togglePlayPause(displayedTime: displayedElapsedTime(at: Date())) }
                     )
                     GlassCircleButton(
                         systemName: "forward.fill",
                         size: 24,
                         iconSize: 9,
-                        helpText: "Next (⌃⌘→)",
+                        helpText: l10n.t("下一首 (⌃⌘→)", "Next (⌃⌘→)"),
                         action: musicManager.nextTrack
                     )
 

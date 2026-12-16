@@ -5,12 +5,14 @@
 //  Lightweight session preview & instant approval inspector.
 //
 
+import AppKit
 import SwiftUI
 
 struct SessionInspectorView: View {
     let initialSession: SessionState
     @ObservedObject var sessionMonitor: SessionMonitor
     @ObservedObject var viewModel: NotchViewModel
+    @ObservedObject private var l10n = LocalizationManager.shared
 
     private var session: SessionState {
         sessionMonitor.instances.first(where: { $0.sessionId == initialSession.sessionId }) ?? initialSession
@@ -39,7 +41,7 @@ struct SessionInspectorView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 10, weight: .bold))
-                    Text("Back")
+                    Text(l10n.t("返回", "Back"))
                         .font(.system(size: 11.5, weight: .semibold))
                 }
                 .foregroundStyle(Color.white.opacity(0.85))
@@ -64,7 +66,12 @@ struct SessionInspectorView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            GlassCircleButton(systemName: "arrow.up.forward.app", size: 26, iconSize: 10.5, helpText: "Focus Terminal") {
+            GlassCircleButton(systemName: "arrow.up.forward.app", size: 26, iconSize: 10.5, helpText: l10n.t("跳转到窗口", "Focus Window")) {
+                if let appName = session.provider.macOSAppName,
+                   let running = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == appName }) {
+                    running.activate()
+                    return
+                }
                 Task {
                     if let pid = session.pid {
                         _ = await YabaiController.shared.focusWindow(forClaudePid: pid)
@@ -74,7 +81,7 @@ struct SessionInspectorView: View {
                 }
             }
 
-            GlassCircleButton(systemName: "trash", size: 26, iconSize: 10, helpText: "Dismiss Session") {
+            GlassCircleButton(systemName: "trash", size: 26, iconSize: 10, helpText: l10n.t("关闭记录", "Dismiss Session")) {
                 sessionMonitor.archiveSession(sessionId: session.sessionId)
                 viewModel.navigateHome()
             }
@@ -91,7 +98,7 @@ struct SessionInspectorView: View {
                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(ObsidianTheme.amber)
                 Spacer()
-                Text(session.phase.isWaitingForApproval ? "Permission Required" : "Approve in Terminal")
+                Text(session.phase.isWaitingForApproval ? l10n.t("等待审批", "Permission Required") : l10n.t("请在终端审批", "Approve in Terminal"))
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.6))
             }
@@ -111,7 +118,7 @@ struct SessionInspectorView: View {
                     Button {
                         sessionMonitor.denyPermission(sessionId: session.sessionId)
                     } label: {
-                        Text("Deny")
+                        Text(l10n.t("拒绝", "Deny"))
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(ObsidianTheme.coral)
                             .frame(maxWidth: .infinity)
@@ -124,7 +131,7 @@ struct SessionInspectorView: View {
                     Button {
                         sessionMonitor.approvePermission(sessionId: session.sessionId)
                     } label: {
-                        Text("Allow")
+                        Text(l10n.t("允许", "Allow"))
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(Color.black.opacity(0.9))
                             .frame(maxWidth: .infinity)
@@ -146,7 +153,7 @@ struct SessionInspectorView: View {
                     Image(systemName: "sparkles")
                         .font(.system(size: 16))
                         .foregroundStyle(tint.opacity(0.75))
-                    Text(session.lastMessage ?? "Listening for session activity…")
+                    Text(session.lastMessage ?? l10n.t("正在监听会话活动…", "Listening for session activity…"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.white.opacity(0.55))
                         .multilineTextAlignment(.center)

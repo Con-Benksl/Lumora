@@ -76,14 +76,18 @@ enum ShortcutAction: String, CaseIterable, Codable {
     case openSettings
 
     var displayName: String {
+        localizedName(isChinese: false)
+    }
+
+    func localizedName(isChinese: Bool) -> String {
         switch self {
-        case .toggleNotch:     return String(localized: "Toggle Main Page")
-        case .closeNotch:      return String(localized: "Close Notch")
-        case .selectPrevious:  return String(localized: "Navigate Up")
-        case .selectNext:      return String(localized: "Navigate Down")
-        case .enterSession:    return String(localized: "Open")
-        case .navigateBack:    return String(localized: "Go Back")
-        case .openSettings:    return String(localized: "Open Settings")
+        case .toggleNotch:     return isChinese ? "展开 / 收起灵动岛" : "Toggle Dynamic Island"
+        case .closeNotch:      return isChinese ? "收起灵动岛" : "Close Notch"
+        case .selectPrevious:  return isChinese ? "选择上一项" : "Select Previous"
+        case .selectNext:      return isChinese ? "选择下一项" : "Select Next"
+        case .enterSession:    return isChinese ? "打开当前会话" : "Open Session"
+        case .navigateBack:    return isChinese ? "返回首页" : "Go Back"
+        case .openSettings:    return isChinese ? "打开设置" : "Open Settings"
         }
     }
 

@@ -16,6 +16,7 @@ struct NotchView: View {
     @StateObject private var musicManager = MusicManager()
     @StateObject private var performanceMonitor = PerformanceMonitor()
     @ObservedObject private var menuBarOrganizer = MenuBarOrganizer.shared
+    @ObservedObject private var l10n = LocalizationManager.shared
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -292,7 +293,7 @@ struct NotchView: View {
                         systemName: "sparkles",
                         size: 21,
                         iconSize: 9.5,
-                        helpText: "Switch Style (\(appearanceStyle.displayName))",
+                        helpText: l10n.t("切换风格（\(styleLocalizedName(appearanceStyle))）", "Switch Style (\(appearanceStyle.displayName))"),
                         action: cycleAppearanceStyle
                     )
 
@@ -300,7 +301,7 @@ struct NotchView: View {
                         systemName: "gearshape.fill",
                         size: 21,
                         iconSize: 9.5,
-                        helpText: "Settings (⌘,)",
+                        helpText: l10n.t("设置 (⌘,)", "Settings (⌘,)"),
                         action: { viewModel.openSettingsWindow() }
                     )
                 }
@@ -396,6 +397,14 @@ struct NotchView: View {
     }
 
     // MARK: - Actions & Sync
+
+    private func styleLocalizedName(_ style: NotchAppearanceStyle) -> String {
+        switch style {
+        case .geminiPlasma: return l10n.t("星云脉冲", "Gemini Plasma")
+        case .prismRibbon:  return l10n.t("棱镜光带", "Prism Ribbon")
+        case .pureBlack:    return l10n.t("纯粹黑曜", "Pure OLED")
+        }
+    }
 
     private func cycleAppearanceStyle() {
         let all = NotchAppearanceStyle.availableCases

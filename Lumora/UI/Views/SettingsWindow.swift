@@ -41,9 +41,9 @@ final class SettingsWindowController {
 }
 
 private enum SettingsTab: String, CaseIterable, Identifiable {
-    case appearance = "Appearance"
-    case agents = "AI Agents"
-    case shortcuts = "Shortcuts"
+    case appearance
+    case agents
+    case shortcuts
 
     var id: String { rawValue }
     var icon: String {
@@ -53,10 +53,19 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .shortcuts: return "command"
         }
     }
+
+    func title(isChinese: Bool) -> String {
+        switch self {
+        case .appearance: return isChinese ? "外观" : "Appearance"
+        case .agents:     return isChinese ? "AI 助手" : "AI Agents"
+        case .shortcuts:  return isChinese ? "快捷键" : "Shortcuts"
+        }
+    }
 }
 
 struct LumoraSettingsView: View {
     @State private var tab: SettingsTab = .appearance
+    @ObservedObject private var l10n = LocalizationManager.shared
 
     var body: some View {
         ZStack {
@@ -97,30 +106,48 @@ struct LumoraSettingsView: View {
 
             Spacer()
 
-            HStack(spacing: 4) {
-                ForEach(SettingsTab.allCases) { item in
-                    Button {
-                        withAnimation(.spring(duration: 0.24, bounce: 0.15)) { tab = item }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: item.icon)
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text(item.rawValue)
-                                .font(.system(size: 11.5, weight: .semibold))
+            HStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    ForEach(SettingsTab.allCases) { item in
+                        Button {
+                            withAnimation(.spring(duration: 0.24, bounce: 0.15)) { tab = item }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: item.icon)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(item.title(isChinese: l10n.isChinese))
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .foregroundStyle(tab == item ? .white : Color.white.opacity(0.55))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule().fill(tab == item ? Color.white.opacity(0.16) : .clear)
+                            )
                         }
-                        .foregroundStyle(tab == item ? .white : Color.white.opacity(0.55))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            Capsule().fill(tab == item ? Color.white.opacity(0.16) : .clear)
-                        )
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(3)
+                .background(Color.white.opacity(0.06), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6))
+
+                // Quick 1-click 中 / EN switch right in the settings header
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        l10n.toggleQuickLanguage()
+                    }
+                } label: {
+                    Text(l10n.isChinese ? "EN" : "中")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.84))
+                        .frame(width: 28, height: 28)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
+                }
+                .buttonStyle(TactileScaleButtonStyle())
+                .help(l10n.t("切换到 English", "Switch to 简体中文"))
             }
-            .padding(3)
-            .background(Color.white.opacity(0.06), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6))
         }
     }
 }
@@ -136,6 +163,7 @@ private struct AppearanceSettingsTab: View {
 
     @ObservedObject private var screenSelector = ScreenSelector.shared
     @ObservedObject private var menuBarOrganizer = MenuBarOrganizer.shared
+    @ObservedObject private var l10n = LocalizationManager.shared
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var accessibilityGranted = AXIsProcessTrusted()
 
@@ -144,7 +172,7 @@ private struct AppearanceSettingsTab: View {
             VStack(spacing: 12) {
                 // Visual Style Cards
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("ISLAND MATERIAL")
+                    Text(l10n.t("灵动岛光效风格", "ISLAND MATERIAL"))
                         .font(.system(size: 10, weight: .semibold))
                         .tracking(1.0)
                         .foregroundStyle(Color.white.opacity(0.45))
@@ -158,13 +186,13 @@ private struct AppearanceSettingsTab: View {
 
                 // Toggles Card
                 VStack(spacing: 0) {
-                    toggleRow("Music Aura Edge Glow", icon: "waveform.path.ecg", isOn: $musicGlow)
+                    toggleRow(l10n.t("音乐脉动光晕", "Music Aura Edge Glow"), icon: "waveform.path.ecg", isOn: $musicGlow)
                     rowDivider
-                    toggleRow("AI Processing Prism Glow", icon: "sparkles", isOn: $vibeGlow)
+                    toggleRow(l10n.t("AI 运行星云光晕", "AI Processing Prism Glow"), icon: "sparkles", isOn: $vibeGlow)
                     rowDivider
-                    toggleRow("System Telemetry Bar", icon: "gauge.with.dots.needle.33percent", isOn: $telemetry)
+                    toggleRow(l10n.t("顶部系统状态（CPU / 电量）", "System Telemetry Bar"), icon: "gauge.with.dots.needle.33percent", isOn: $telemetry)
                     rowDivider
-                    toggleRow("Launch at Login", icon: "power", isOn: Binding(
+                    toggleRow(l10n.t("开机自动启动", "Launch at Login"), icon: "power", isOn: Binding(
                         get: { launchAtLogin },
                         set: { enabled in
                             do {
@@ -176,7 +204,7 @@ private struct AppearanceSettingsTab: View {
                     ))
                     if menuBarOrganizer.usesSystemMenuBar {
                         rowDivider
-                        toggleRow("Auto-Yield to Menu Bar", icon: "menubar.rectangle", isOn: Binding(
+                        toggleRow(l10n.t("自动避让菜单栏图标", "Auto-Yield to Menu Bar"), icon: "menubar.rectangle", isOn: Binding(
                             get: { menuBarOrganizer.isEnabled },
                             set: { menuBarOrganizer.setEnabled($0) }
                         ))
@@ -184,15 +212,33 @@ private struct AppearanceSettingsTab: View {
                 }
                 .obsidianCard(cornerRadius: 14)
 
-                // Display, Sound & System
+                // Display, Language, Sound & System
                 VStack(spacing: 0) {
                     HStack {
-                        Label("Notification Sound", systemImage: "speaker.wave.2.fill")
+                        Label(l10n.t("界面语言", "Language"), systemImage: "globe")
                             .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.9))
+                        Spacer()
+                        Picker("", selection: $l10n.language) {
+                            ForEach(AppLanguage.allCases) { lang in
+                                Text(lang.displayName(in: l10n.language)).tag(lang)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 130)
+                    }
+                    .padding(.horizontal, 13).padding(.vertical, 9)
+
+                    rowDivider
+
+                    HStack {
+                        Label(l10n.t("完成提示音", "Notification Sound"), systemImage: "speaker.wave.2.fill")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.9))
                         Spacer()
                         Picker("", selection: $soundRaw) {
                             ForEach(NotificationSound.allCases) { s in
-                                Text(s.displayName).tag(s.rawValue)
+                                Text(s == .none ? l10n.t("无", "None") : s.displayName).tag(s.rawValue)
                             }
                         }
                         .labelsHidden()
@@ -206,17 +252,18 @@ private struct AppearanceSettingsTab: View {
                     rowDivider
 
                     HStack {
-                        Label("Display", systemImage: "display")
+                        Label(l10n.t("显示屏幕", "Display"), systemImage: "display")
                             .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.9))
                         Spacer()
                         Menu {
-                            Button("Automatic") { screenSelector.selectAutomatic() }
+                            Button(l10n.t("自动跟随", "Automatic")) { screenSelector.selectAutomatic() }
                             Divider()
                             ForEach(screenSelector.availableScreens, id: \.self) { screen in
                                 Button(screen.localizedName) { screenSelector.selectScreen(screen) }
                             }
                         } label: {
-                            Text(screenSelector.selectionMode == .automatic ? "Automatic" : (screenSelector.selectedScreen?.localizedName ?? "Automatic"))
+                            Text(screenSelector.selectionMode == .automatic ? l10n.t("自动跟随", "Automatic") : (screenSelector.selectedScreen?.localizedName ?? l10n.t("自动跟随", "Automatic")))
                                 .font(.system(size: 12))
                         }
                         .frame(width: 130)
@@ -226,17 +273,16 @@ private struct AppearanceSettingsTab: View {
                     rowDivider
 
                     HStack {
-                        Label("Accessibility", systemImage: "hand.raised.fill")
+                        Label(l10n.t("辅助功能权限", "Accessibility"), systemImage: "hand.raised.fill")
                             .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.9))
                         Spacer()
                         if accessibilityGranted {
-                            Text(menuBarOrganizer.isYieldingToSystem
-                                 ? "Granted · Avoiding (\(menuBarOrganizer.trackedItemCount) items)"
-                                 : "Granted · \(menuBarOrganizer.trackedItemCount) items")
+                            Text(l10n.t("已授权", "Granted"))
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(ObsidianTheme.emerald)
                         } else {
-                            Button("Open Settings") {
+                            Button(l10n.t("前往授权", "Open Settings")) {
                                 menuBarOrganizer.openAccessibilitySettings()
                             }
                             .buttonStyle(.bordered)
@@ -252,7 +298,7 @@ private struct AppearanceSettingsTab: View {
                     Button(role: .destructive) {
                         NSApplication.shared.terminate(nil)
                     } label: {
-                        Label("Quit Lumora", systemImage: "power")
+                        Label(l10n.t("退出 Lumora", "Quit Lumora"), systemImage: "power")
                             .font(.system(size: 12, weight: .semibold))
                     }
                     .buttonStyle(.bordered)
@@ -305,7 +351,7 @@ private struct AppearanceSettingsTab: View {
                         .frame(width: 98, height: 34)
                 }
 
-                Text(style.displayName)
+                Text(localizedStyleName(style))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(selected ? .white : Color.white.opacity(0.65))
             }
@@ -316,14 +362,25 @@ private struct AppearanceSettingsTab: View {
         .buttonStyle(TactileScaleButtonStyle())
     }
 
+    private func localizedStyleName(_ style: NotchAppearanceStyle) -> String {
+        switch style {
+        case .geminiPlasma: return l10n.t("星云脉冲", "Gemini Plasma")
+        case .prismRibbon:  return l10n.t("棱镜光带", "Prism Ribbon")
+        case .pureBlack:    return l10n.t("纯粹黑曜", "Pure OLED")
+        }
+    }
+
     private func toggleRow(_ title: String, icon: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
+        HStack {
             Label(title, systemImage: icon)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.9))
+            Spacer()
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
         }
-        .toggleStyle(.switch)
-        .controlSize(.small)
         .padding(.horizontal, 13)
         .padding(.vertical, 9)
     }
@@ -336,6 +393,7 @@ private struct AppearanceSettingsTab: View {
 // MARK: - AI Agents Tab
 
 private struct AgentsSettingsTab: View {
+    @ObservedObject private var l10n = LocalizationManager.shared
     @State private var refreshToken = UUID()
 
     private var sortedProviders: [SessionProvider] {
@@ -359,14 +417,14 @@ private struct AgentsSettingsTab: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 10) {
                 HStack {
-                    Text("SUPPORTED AGENTS (\(SessionProvider.allCases.count))")
+                    Text(l10n.t("支持的 AI 助手（\(SessionProvider.allCases.count)）", "SUPPORTED AGENTS (\(SessionProvider.allCases.count))"))
                         .font(.system(size: 10, weight: .semibold))
                         .tracking(1.0)
                         .foregroundStyle(Color.white.opacity(0.45))
 
                     Spacer()
 
-                    Text("\(connectedCount) Active · \(detectedCount) Detected")
+                    Text(l10n.t("\(connectedCount) 已接入 · \(detectedCount) 已检测到", "\(connectedCount) Active · \(detectedCount) Detected"))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(connectedCount > 0 ? ObsidianTheme.emerald : Color.white.opacity(0.45))
                 }
@@ -400,7 +458,9 @@ private struct AgentsSettingsTab: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
 
-                    Text(hookInstalled ? "Hook Active" : (appInstalled ? "Detected" : "Not Installed"))
+                    Text(hookInstalled
+                         ? l10n.t("已接入", "Hook Active")
+                         : (appInstalled ? l10n.t("已检测", "Detected") : l10n.t("未安装", "Not Installed")))
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(hookInstalled ? ObsidianTheme.emerald : (appInstalled ? ObsidianTheme.sky : Color.white.opacity(0.42)))
                         .padding(.horizontal, 6)
@@ -441,6 +501,7 @@ private struct AgentsSettingsTab: View {
 
 private struct ShortcutsSettingsTab: View {
     @ObservedObject private var store = ShortcutStore.shared
+    @ObservedObject private var l10n = LocalizationManager.shared
     @State private var recordingAction: ShortcutAction?
 
     var body: some View {
@@ -448,13 +509,13 @@ private struct ShortcutsSettingsTab: View {
             VStack(spacing: 0) {
                 ForEach(Array(ShortcutAction.allCases.enumerated()), id: \.element) { idx, action in
                     HStack {
-                        Label(action.displayName, systemImage: action.sfSymbolName)
+                        Label(action.localizedName(isChinese: l10n.isChinese), systemImage: action.sfSymbolName)
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(Color.white.opacity(0.9))
                         Spacer()
 
                         if recordingAction == action {
-                            Text("Press keys…")
+                            Text(l10n.t("请按下快捷键…", "Press keys…"))
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(ObsidianTheme.sky)
                                 .padding(.horizontal, 10)
@@ -464,7 +525,7 @@ private struct ShortcutsSettingsTab: View {
                             Button {
                                 startRecording(action)
                             } label: {
-                                let label = store.combinations(for: action).first?.displayString ?? "None"
+                                let label = store.combinations(for: action).first?.displayString ?? l10n.t("未设置", "None")
                                 Text(label)
                                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(.white.opacity(0.88))
@@ -487,7 +548,7 @@ private struct ShortcutsSettingsTab: View {
 
             HStack {
                 Spacer()
-                Button("Restore Defaults") {
+                Button(l10n.t("恢复默认", "Restore Defaults")) {
                     stopRecording()
                     store.resetToDefaults()
                 }

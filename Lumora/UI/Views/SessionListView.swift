@@ -11,6 +11,7 @@ import SwiftUI
 struct SessionListView: View {
     @ObservedObject var sessionMonitor: SessionMonitor
     @ObservedObject var viewModel: NotchViewModel
+    @ObservedObject private var l10n = LocalizationManager.shared
     let hasMusicVisible: Bool
     var compactSideColumn: Bool = false
 
@@ -47,7 +48,7 @@ struct SessionListView: View {
             if sortedInstances.isEmpty {
                 HStack(spacing: 8) {
                     GeminiSparkleIcon(size: 13, animate: true)
-                    Text("Ready for AI Agents")
+                    Text(l10n.t("AI Agent 已就绪", "Ready for AI Agents"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.68))
                     if !hasMusicVisible {
@@ -57,7 +58,7 @@ struct SessionListView: View {
                             .lineLimit(1)
                     }
                     Spacer()
-                    Text("IDLE")
+                    Text(l10n.t("待命", "IDLE"))
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(Color.white.opacity(0.30))
                 }
@@ -95,7 +96,7 @@ struct SessionListView: View {
                 let isWorking = top.phase == .processing || top.phase == .compacting
                 HStack(spacing: 5) {
                     GeminiSparkleIcon(size: 12, animate: isWorking || top.phase.isWaitingForApproval)
-                    Text(top.phase.isWaitingForApproval ? "Approval Needed" : top.provider.displayName)
+                    Text(top.phase.isWaitingForApproval ? l10n.t("需要审批", "Approval Needed") : top.provider.displayName)
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(top.phase.isWaitingForApproval ? ObsidianTheme.amber : .white.opacity(0.92))
                         .lineLimit(1)
@@ -117,7 +118,7 @@ struct SessionListView: View {
                         Button {
                             sessionMonitor.denyPermission(sessionId: top.sessionId)
                         } label: {
-                            Text("Deny")
+                            Text(l10n.t("拒绝", "Deny"))
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(ObsidianTheme.coral)
                                 .padding(.horizontal, 8)
@@ -129,7 +130,7 @@ struct SessionListView: View {
                         Button {
                             sessionMonitor.approvePermission(sessionId: top.sessionId)
                         } label: {
-                            Text("Allow")
+                            Text(l10n.t("允许", "Allow"))
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(.black.opacity(0.9))
                                 .padding(.horizontal, 10)
@@ -159,11 +160,11 @@ struct SessionListView: View {
             } else {
                 HStack(spacing: 6) {
                     GeminiSparkleIcon(size: 12, animate: true)
-                    Text("AI Agents")
+                    Text(l10n.t("AI 助手", "AI Agents"))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.85))
                 }
-                Text("Standby · Listening")
+                Text(l10n.t("待命 · 监听中", "Standby · Listening"))
                     .font(.system(size: 11))
                     .foregroundStyle(Color.white.opacity(0.45))
                 Text(activeAgentSummary(limit: 3))
@@ -229,6 +230,7 @@ private struct BorderlessSessionRow: View {
     let onArchive: () -> Void
 
     @State private var isHovered = false
+    @ObservedObject private var l10n = LocalizationManager.shared
 
     private var tint: Color { ObsidianTheme.providerTint(session.provider) }
     private var isWorking: Bool { session.phase == .processing || session.phase == .compacting }
@@ -286,7 +288,7 @@ private struct BorderlessSessionRow: View {
         if session.phase.isWaitingForApproval {
             HStack(spacing: 5) {
                 Button(action: onDeny) {
-                    Text("Deny")
+                    Text(l10n.t("拒绝", "Deny"))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(ObsidianTheme.coral)
                         .padding(.horizontal, 8)
@@ -296,7 +298,7 @@ private struct BorderlessSessionRow: View {
                 .buttonStyle(TactileScaleButtonStyle())
 
                 Button(action: onApprove) {
-                    Text("Allow")
+                    Text(l10n.t("允许", "Allow"))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.black.opacity(0.92))
                         .padding(.horizontal, 10)
@@ -310,8 +312,8 @@ private struct BorderlessSessionRow: View {
             }
         } else if isHovered {
             HStack(spacing: 4) {
-                GlassCircleButton(systemName: "arrow.up.forward.app", size: 22, iconSize: 9.5, helpText: "Focus Terminal", action: onFocus)
-                GlassCircleButton(systemName: "xmark", size: 22, iconSize: 9, helpText: "Dismiss", action: onArchive)
+                GlassCircleButton(systemName: "arrow.up.forward.app", size: 22, iconSize: 9.5, helpText: l10n.t("跳转到窗口", "Focus Window"), action: onFocus)
+                GlassCircleButton(systemName: "xmark", size: 22, iconSize: 9, helpText: l10n.t("关闭记录", "Dismiss"), action: onArchive)
             }
         } else if session.usage.totalTokens > 0 {
             Text(session.usage.formattedTotal)

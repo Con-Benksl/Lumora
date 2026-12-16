@@ -67,6 +67,7 @@ enum NotchAppearanceStyle: String, CaseIterable, Identifiable {
 enum AppSettings {
     private nonisolated(unsafe) static let defaults = UserDefaults.standard
 
+    nonisolated static let appLanguageKey = "appLanguage"
     nonisolated static let notchAppearanceStyleKey = "notchAppearanceStyle"
     nonisolated static let musicEdgeGlowEnabledKey = "musicEdgeGlowEnabled"
     nonisolated static let vibeGlowEnabledKey = "vibeGlowEnabled"
@@ -89,6 +90,7 @@ enum AppSettings {
 
     nonisolated static func registerDefaults() {
         defaults.register(defaults: [
+            appLanguageKey: "system",
             notchAppearanceStyleKey: NotchAppearanceStyle.geminiPlasma.rawValue,
             musicEdgeGlowEnabledKey: true,
             vibeGlowEnabledKey: true,
