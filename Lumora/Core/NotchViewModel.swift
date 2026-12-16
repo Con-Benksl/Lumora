@@ -40,7 +40,7 @@ final class NotchViewModel: ObservableObject {
     @Published var homeSessionCount: Int = 0
     @Published var homeShowsMusic: Bool = false
     @Published var homeShowsTelemetry: Bool = true
-    @Published var measuredContentHeight: CGFloat = 0
+    @Published var isCompactRibbonStyle: Bool = false
 
     @Published var animatedTopCornerRadius: CGFloat = 6
     @Published var animatedBottomCornerRadius: CGFloat = 14
@@ -75,23 +75,28 @@ final class NotchViewModel: ObservableObject {
 
     var openedSize: CGSize {
         let width: CGFloat
-        let fallbackHeight: CGFloat
+        let height: CGFloat
 
         switch contentType {
         case .inspect:
-            width = min(screenRect.width * 0.44, 520)
-            fallbackHeight = 420
+            width = min(screenRect.width * 0.44, 512)
+            height = 380
         case .home:
             width = min(screenRect.width * 0.42, 476)
-            let musicH: CGFloat = homeShowsMusic ? 86 : 0
-            let sessionsH: CGFloat = homeSessionCount > 0
-                ? min(CGFloat(homeSessionCount), 3.0) * 42 + 12
-                : (homeShowsMusic ? 30 : 48)
-            fallbackHeight = headerHeight + 22 + musicH + sessionsH
+            if isCompactRibbonStyle && homeShowsMusic {
+                // Style B: ultra-sleek wide editorial split
+                height = headerHeight + 92
+            } else {
+                // Style A / Pure OLED: deterministic single-arc height (zero mid-flight jump!)
+                let musicH: CGFloat = homeShowsMusic ? 84 : 0
+                let sessionsH: CGFloat = homeSessionCount > 0
+                    ? min(CGFloat(homeSessionCount), 3.0) * 40 + 16
+                    : (homeShowsMusic ? 34 : 52)
+                height = headerHeight + 24 + musicH + sessionsH
+            }
         }
 
-        let targetHeight = measuredContentHeight > 30 ? (measuredContentHeight + headerHeight + 18) : fallbackHeight
-        let cappedHeight = min(max(targetHeight, 96), max(160, windowHeight - 24))
+        let cappedHeight = min(max(height, 96), max(160, windowHeight - 24))
         return CGSize(width: width, height: cappedHeight)
     }
 

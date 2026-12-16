@@ -9,13 +9,6 @@ import AppKit
 import Combine
 import SwiftUI
 
-private struct ContentHeightPreferenceKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
 struct NotchView: View {
     @ObservedObject var viewModel: NotchViewModel
     @StateObject private var sessionMonitor = SessionMonitor()
@@ -74,10 +67,14 @@ struct NotchView: View {
         isAnyProcessing || hasPendingPermission || hasWaitingForInput
     }
 
-    private var isPulsing: Bool {
+    private var showClosedAura: Bool {
         let musicPulse = musicManager.isVisible && musicManager.playbackState.isPlaying && musicEdgeGlowEnabled
         let aiPulse = (isAnyProcessing || hasPendingPermission) && vibeGlowEnabled
-        return viewModel.status == .opened ? (appearanceStyle != .pureBlack) : (musicPulse || aiPulse)
+        return musicPulse || aiPulse
+    }
+
+    private var isPulsing: Bool {
+        viewModel.status == .opened ? (appearanceStyle != .pureBlack) : showClosedAura
     }
 
     private var shouldShowPanel: Bool {
@@ -177,6 +174,9 @@ struct NotchView: View {
         .onChange(of: expansionWidth) { _, width in
             viewModel.closedNotchExpansionWidth = width
         }
+        .onChange(of: appearanceStyleRaw) { _, _ in
+            syncLayoutFlags()
+        }
     }
 
     // MARK: - Panel Shell
@@ -191,16 +191,6 @@ struct NotchView: View {
             if viewModel.status == .opened {
                 expandedBody
                     .frame(width: contentWidth, alignment: .top)
-                    .background {
-                        GeometryReader { geo in
-                            Color.clear.preference(key: ContentHeightPreferenceKey.self, value: geo.size.height)
-                        }
-                    }
-                    .onPreferenceChange(ContentHeightPreferenceKey.self) { height in
-                        if abs(viewModel.measuredContentHeight - height) > 1 {
-                            viewModel.measuredContentHeight = height
-                        }
-                    }
                     .transition(.panelContent(reduceMotion: reduceMotion))
             }
         }
@@ -219,41 +209,28 @@ struct NotchView: View {
         }
         // Strictly clip inner content inside the morphing top-center notch silhouette
         .clipShape(panelShape)
-        // Precision chromatic edge border hugs the exact clipped silhouette
+        // 100% pure-SwiftUI locked-geometry rainbow rim + outer plasma halo (moves in exact 120Hz lockstep!)
         .overlay {
-            GeminiShellBorderOverlay(
+            GeminiLockedBorderAndAura(
                 style: appearanceStyle,
                 isOpened: viewModel.status == .opened,
-                isPulsing: isPulsing,
-                isFast: hasPendingPermission || isAnyProcessing,
-                topRadius: viewModel.animatedTopCornerRadius,
-                bottomRadius: viewModel.animatedBottomCornerRadius
-            )
-        }
-        // Outer luminous Gemini Plasma halo & pulse wave bloom freely outside the silhouette
-        .background {
-            GeminiOuterAuraBackground(
-                style: appearanceStyle,
-                isOpened: viewModel.status == .opened,
-                isPulsing: isPulsing,
+                isClosing: viewModel.isClosing,
+                showClosedAura: showClosedAura,
                 isFast: hasPendingPermission || isAnyProcessing,
                 topRadius: viewModel.animatedTopCornerRadius,
                 bottomRadius: viewModel.animatedBottomCornerRadius
             )
         }
         .shadow(
-            color: viewModel.status == .opened ? Color.black.opacity(0.62) : (isHovering ? Color.black.opacity(0.30) : .clear),
-            radius: viewModel.status == .opened ? 26 : 8,
-            y: viewModel.status == .opened ? 12 : 3
-        )
-        .animation(
-            reduceMotion ? nil : (viewModel.status == .opened ? .panelOpen : .panelClose),
-            value: notchSize
+            color: viewModel.status == .opened ? Color.black.opacity(0.58) : (isHovering ? Color.black.opacity(0.28) : .clear),
+            radius: viewModel.status == .opened ? 24 : 8,
+            y: viewModel.status == .opened ? 10 : 3
         )
         .animation(
             reduceMotion ? nil : (viewModel.status == .opened ? .panelOpen : .panelClose),
             value: viewModel.status
         )
+        .animation(reduceMotion ? nil : .notchMorph, value: appearanceStyleRaw)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isBouncing)
         .contentShape(panelShape)
         .onHover { hovering in
@@ -445,6 +422,7 @@ struct NotchView: View {
         viewModel.homeSessionCount = sessionMonitor.instances.count
         viewModel.homeShowsMusic = musicManager.isVisible
         viewModel.homeShowsTelemetry = telemetryEnabled
+        viewModel.isCompactRibbonStyle = (appearanceStyle == .prismRibbon)
     }
 
     private func syncActivityCoordinator() {
