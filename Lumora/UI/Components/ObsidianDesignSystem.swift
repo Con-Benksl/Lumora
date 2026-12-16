@@ -2,241 +2,436 @@
 //  ObsidianDesignSystem.swift
 //  Lumora
 //
-//  Flagship Obsidian Liquid Glass design system for macOS 26/27 Dynamic Island.
+//  GPU-accelerated Gemini Rainbow Pulse & Prism Ribbon design system.
 //
 
 import AppKit
+import QuartzCore
 import SwiftUI
 
 enum ObsidianTheme {
-    static let obsidianBase = Color(red: 0.032, green: 0.038, blue: 0.056)
-    static let pureOLED = Color(red: 0.012, green: 0.013, blue: 0.018)
+    // Seamless hardware velvet black
+    static let hardwareBlack = Color.black
+    static let velvetCore = Color(red: 0.008, green: 0.009, blue: 0.016)
 
-    static let emerald = Color(red: 0.24, green: 0.90, blue: 0.64)
-    static let amber = Color(red: 0.99, green: 0.76, blue: 0.28)
-    static let coral = Color(red: 0.99, green: 0.43, blue: 0.50)
-    static let sky = Color(red: 0.36, green: 0.80, blue: 1.00)
-    static let violet = Color(red: 0.75, green: 0.64, blue: 1.00)
+    // Signature Google Gemini chromatic spectrum
+    static let geminiBlue    = Color(red: 0.259, green: 0.522, blue: 0.957) // #4285F4
+    static let geminiIndigo  = Color(red: 0.388, green: 0.400, blue: 0.945) // #6366F1
+    static let geminiViolet  = Color(red: 0.659, green: 0.333, blue: 0.969) // #A855F7
+    static let geminiPink    = Color(red: 0.925, green: 0.282, blue: 0.600) // #EC4899
+    static let geminiCoral   = Color(red: 0.976, green: 0.451, blue: 0.086) // #F97316
+    static let geminiCyan    = Color(red: 0.133, green: 0.827, blue: 0.933) // #22D3EE
+
+    static let geminiColors: [Color] = [
+        geminiBlue, geminiIndigo, geminiViolet, geminiPink, geminiCoral, geminiCyan, geminiBlue
+    ]
+
+    static let geminiNSColors: [NSColor] = [
+        NSColor(srgbRed: 0.259, green: 0.522, blue: 0.957, alpha: 1),
+        NSColor(srgbRed: 0.388, green: 0.400, blue: 0.945, alpha: 1),
+        NSColor(srgbRed: 0.659, green: 0.333, blue: 0.969, alpha: 1),
+        NSColor(srgbRed: 0.925, green: 0.282, blue: 0.600, alpha: 1),
+        NSColor(srgbRed: 0.976, green: 0.451, blue: 0.086, alpha: 1),
+        NSColor(srgbRed: 0.133, green: 0.827, blue: 0.933, alpha: 1),
+        NSColor(srgbRed: 0.259, green: 0.522, blue: 0.957, alpha: 1),
+    ]
+
+    static let geminiLinear = LinearGradient(
+        colors: [geminiBlue, geminiViolet, geminiPink, geminiCoral, geminiCyan],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+
+    static let emerald = Color(red: 0.20, green: 0.88, blue: 0.64)
+    static let amber   = Color(red: 0.99, green: 0.76, blue: 0.26)
+    static let coral   = Color(red: 0.98, green: 0.40, blue: 0.48)
+    static let sky     = geminiCyan
+    static let violet  = geminiViolet
+    static let obsidianBase = velvetCore
 
     static func providerTint(_ provider: SessionProvider) -> Color {
         switch provider {
         case .claude: return Color(red: 0.96, green: 0.56, blue: 0.38)
-        case .codex: return sky
+        case .codex: return geminiBlue
         case .opencode: return emerald
-        case .cursor: return violet
+        case .cursor: return geminiViolet
         }
     }
 
+    static let hairline = Color.white.opacity(0.095)
+
     static let specularCardBorder = LinearGradient(
-        colors: [Color.white.opacity(0.22), Color.white.opacity(0.06), Color.white.opacity(0.11)],
+        colors: [Color.white.opacity(0.18), Color.white.opacity(0.05), Color.white.opacity(0.10)],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
-
-    static func shellRim(accent: Color?) -> LinearGradient {
-        let mid = accent?.opacity(0.28) ?? Color.white.opacity(0.14)
-        return LinearGradient(
-            colors: [Color.white.opacity(0.34), mid, Color.white.opacity(0.20)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-    }
 }
 
-// MARK: - Flagship Obsidian Liquid Glass Shell
+// MARK: - Gemini 4-Point Breathing Sparkle Icon
 
-struct ObsidianShellBackground: View {
-    let style: NotchAppearanceStyle
-    let isOpened: Bool
-    let topRadius: CGFloat
-    let bottomRadius: CGFloat
-    let accentColors: [Color]
-    let hasArtworkTint: Bool
-
-    private var shape: NotchShape {
-        NotchShape(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
-    }
-
-    var body: some View {
-        ZStack {
-            // Continuous expanded material layer (fades smoothly in/out inside the SAME morphing shape)
-            Group {
-                switch style {
-                case .liquidGlass:
-                    liquidGlassSurface
-                case .adaptiveArtwork:
-                    ambientArtworkSurface
-                case .pureBlack:
-                    pureOLEDSurface
-                }
-            }
-            .opacity(isOpened ? 1 : 0)
-
-            // Hardware-matched pure black notch layer for closed state
-            shape
-                .fill(Color.black)
-                .opacity(isOpened ? 0 : 1)
-        }
-        .clipShape(shape)
-        .overlay {
-            ZStack {
-                NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
-                    .stroke(Color.black.opacity(0.45), lineWidth: 1.6)
-
-                NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
-                    .stroke(
-                        style == .pureBlack
-                            ? LinearGradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.07)], startPoint: .top, endPoint: .bottom)
-                            : ObsidianTheme.shellRim(accent: hasArtworkTint ? accentColors.first : nil),
-                        lineWidth: 0.85
-                    )
-            }
-            .opacity(isOpened ? 1 : 0)
-        }
-    }
-
-    @ViewBuilder
-    private var liquidGlassSurface: some View {
-        ZStack {
-            if #available(macOS 26.0, *) {
-                #if compiler(>=6.2)
-                shape
-                    .fill(ObsidianTheme.obsidianBase.opacity(0.48))
-                    .glassEffect(.regular.tint(ObsidianTheme.obsidianBase.opacity(0.38)), in: shape)
-                #else
-                shape.fill(.ultraThinMaterial)
-                shape.fill(ObsidianTheme.obsidianBase.opacity(0.62))
-                #endif
-            } else {
-                shape.fill(.ultraThinMaterial)
-                shape.fill(ObsidianTheme.obsidianBase.opacity(0.66))
-            }
-
-            // Sculpted top specular dome gives physical curved-sapphire depth
-            LinearGradient(
-                colors: [Color.white.opacity(0.14), Color.white.opacity(0.03), Color.clear],
-                startPoint: .top,
-                endPoint: .init(x: 0.5, y: 0.45)
-            )
-
-            // Chromatic internal refraction bloom
-            if hasArtworkTint, let lead = accentColors.first {
-                let second = accentColors.dropFirst().first ?? ObsidianTheme.violet
-                RadialGradient(
-                    colors: [lead.opacity(0.34), second.opacity(0.12), .clear],
-                    center: UnitPoint(x: 0.16, y: 0.22),
-                    startRadius: 6,
-                    endRadius: 270
-                )
-                .blendMode(.plusLighter)
-
-                RadialGradient(
-                    colors: [second.opacity(0.18), .clear],
-                    center: UnitPoint(x: 0.86, y: 0.85),
-                    startRadius: 8,
-                    endRadius: 220
-                )
-                .blendMode(.plusLighter)
-            } else {
-                // Subtle sapphire-silver twilight sheen when idle
-                RadialGradient(
-                    colors: [ObsidianTheme.sky.opacity(0.12), ObsidianTheme.violet.opacity(0.06), .clear],
-                    center: UnitPoint(x: 0.5, y: 0.0),
-                    startRadius: 10,
-                    endRadius: 260
-                )
-                .blendMode(.plusLighter)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var ambientArtworkSurface: some View {
-        ZStack {
-            shape.fill(ObsidianTheme.obsidianBase)
-
-            if hasArtworkTint, !accentColors.isEmpty {
-                let c0 = accentColors[0]
-                let c1 = accentColors.count > 1 ? accentColors[1] : c0
-                let c2 = accentColors.count > 2 ? accentColors[2] : c1
-
-                LinearGradient(
-                    colors: [c0.opacity(0.58), c1.opacity(0.36), c2.opacity(0.24)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-
-                RadialGradient(
-                    colors: [c0.opacity(0.42), .clear],
-                    center: UnitPoint(x: 0.20, y: 0.18),
-                    startRadius: 10,
-                    endRadius: 290
-                )
-                .blendMode(.plusLighter)
-
-                LinearGradient(
-                    colors: [Color.black.opacity(0.22), Color.black.opacity(0.56)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            } else {
-                LinearGradient(
-                    colors: [Color(red: 0.10, green: 0.13, blue: 0.22), ObsidianTheme.obsidianBase],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var pureOLEDSurface: some View {
-        ZStack {
-            shape.fill(ObsidianTheme.pureOLED)
-            LinearGradient(
-                colors: [Color.white.opacity(0.065), Color.clear],
-                startPoint: .top,
-                endPoint: .init(x: 0.5, y: 0.30)
-            )
-        }
-    }
-}
-
-// MARK: - Ambient Edge Prism Rim (Closed State)
-
-struct ObsidianEdgeAura: View {
-    let topRadius: CGFloat
-    let bottomRadius: CGFloat
-    let colors: [Color]
-    let isAnimated: Bool
+struct GeminiSparkleIcon: View {
+    var size: CGFloat = 14
+    var animate: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: (isAnimated && !reduceMotion) ? 1.0 / 24.0 : 1.0)) { timeline in
+        TimelineView(.animation(minimumInterval: (animate && !reduceMotion) ? 1.0 / 30.0 : 1.0)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
-            let phase = (isAnimated && !reduceMotion) ? (sin(t * 1.5) * 0.5 + 0.5) : 0.6
-            let resolved = colors.isEmpty ? [ObsidianTheme.sky, ObsidianTheme.violet, ObsidianTheme.emerald] : colors
-            let gradient = LinearGradient(colors: resolved, startPoint: .leading, endPoint: .trailing)
+            let pulse = (animate && !reduceMotion) ? sin(t * 2.4) * 0.5 + 0.5 : 0.65
+            let angle = (animate && !reduceMotion) ? sin(t * 1.4) * 8.0 : 0
 
-            ZStack {
-                NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
-                    .stroke(gradient, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                    .blur(radius: 9)
-                    .opacity(0.26 + phase * 0.30)
+            GeminiSparkleShape()
+                .fill(
+                    LinearGradient(
+                        colors: [ObsidianTheme.geminiBlue, ObsidianTheme.geminiViolet, ObsidianTheme.geminiPink, ObsidianTheme.geminiCoral],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: size, height: size)
+                .scaleEffect(0.90 + 0.18 * pulse)
+                .rotationEffect(.degrees(angle))
+                .shadow(color: ObsidianTheme.geminiViolet.opacity(0.55 * pulse + 0.2), radius: 5)
+        }
+    }
+}
+
+struct GeminiSparkleShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width, h = rect.height
+        let cx = rect.midX, cy = rect.midY
+        var p = Path()
+        p.move(to: CGPoint(x: cx, y: rect.minY))
+        p.addQuadCurve(to: CGPoint(x: rect.maxX, y: cy), control: CGPoint(x: cx + w * 0.08, y: cy - h * 0.08))
+        p.addQuadCurve(to: CGPoint(x: cx, y: rect.maxY), control: CGPoint(x: cx + w * 0.08, y: cy + h * 0.08))
+        p.addQuadCurve(to: CGPoint(x: rect.minX, y: cy), control: CGPoint(x: cx - w * 0.08, y: cy + h * 0.08))
+        p.addQuadCurve(to: CGPoint(x: cx, y: rect.minY), control: CGPoint(x: cx - w * 0.08, y: cy - h * 0.08))
+        p.closeSubpath()
+        return p
+    }
+}
+
+// MARK: - 120Hz CoreAnimation Conic Rainbow Spinner (Zero SwiftUI Timer Overhead)
+
+struct GeminiConicGradientView: NSViewRepresentable {
+    let isAnimating: Bool
+    var cycleDuration: TimeInterval = 4.6
+
+    func makeNSView(context: Context) -> ConicRainbowNSView {
+        let view = ConicRainbowNSView(cycleDuration: cycleDuration)
+        view.setAnimating(isAnimating)
+        return view
+    }
+
+    func updateNSView(_ view: ConicRainbowNSView, context: Context) {
+        view.setCycleDuration(cycleDuration)
+        view.setAnimating(isAnimating)
+    }
+
+    static func dismantleNSView(_ view: ConicRainbowNSView, coordinator: ()) {
+        view.setAnimating(false)
+    }
+}
+
+final class ConicRainbowNSView: NSView {
+    private let gradient = CAGradientLayer()
+    private var isAnimating = false
+    private var cycleDuration: TimeInterval
+
+    init(cycleDuration: TimeInterval) {
+        self.cycleDuration = cycleDuration
+        super.init(frame: .zero)
+        wantsLayer = true
+        clipsToBounds = true
+        gradient.type = .conic
+        gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
+        gradient.endPoint = CGPoint(x: 1.0, y: 0.5)
+        gradient.colors = ObsidianTheme.geminiNSColors.map(\.cgColor)
+        layer?.addSublayer(gradient)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        let side = max(bounds.width, bounds.height) * 1.55
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        gradient.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        CATransaction.commit()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncAnimation()
+    }
+
+    func setCycleDuration(_ duration: TimeInterval) {
+        guard abs(cycleDuration - duration) > 0.1 else { return }
+        cycleDuration = duration
+        gradient.removeAnimation(forKey: "geminiSpin")
+        syncAnimation()
+    }
+
+    func setAnimating(_ value: Bool) {
+        isAnimating = value
+        syncAnimation()
+    }
+
+    private func syncAnimation() {
+        guard isAnimating, window != nil else {
+            gradient.removeAnimation(forKey: "geminiSpin")
+            return
+        }
+        guard gradient.animation(forKey: "geminiSpin") == nil else { return }
+        let anim = CABasicAnimation(keyPath: "transform.rotation.z")
+        anim.fromValue = 0
+        anim.toValue = -2.0 * Double.pi
+        anim.duration = cycleDuration
+        anim.repeatCount = .infinity
+        anim.timingFunction = CAMediaTimingFunction(name: .linear)
+        let now = CACurrentMediaTime()
+        anim.beginTime = gradient.convertTime(now - now.truncatingRemainder(dividingBy: cycleDuration), from: nil)
+        gradient.add(anim, forKey: "geminiSpin")
+    }
+}
+
+// MARK: - Flowing Horizontal Prism Ribbon (Style B)
+
+struct GeminiFlowingRibbonView: View {
+    let isAnimating: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: (isAnimating && !reduceMotion) ? 1.0 / 30.0 : 1.0)) { timeline in
+            let t = (isAnimating && !reduceMotion) ? timeline.date.timeIntervalSinceReferenceDate : 0
+            let shift = CGFloat((t * 0.28).truncatingRemainder(dividingBy: 1.0))
+
+            GeometryReader { geo in
+                let w = max(1, geo.size.width)
+                LinearGradient(
+                    colors: [
+                        ObsidianTheme.geminiBlue,
+                        ObsidianTheme.geminiViolet,
+                        ObsidianTheme.geminiPink,
+                        ObsidianTheme.geminiCoral,
+                        ObsidianTheme.geminiCyan,
+                        ObsidianTheme.geminiBlue,
+                        ObsidianTheme.geminiViolet,
+                        ObsidianTheme.geminiPink,
+                    ],
+                    startPoint: UnitPoint(x: -1.0 + shift * 2.0, y: 0.5),
+                    endPoint: UnitPoint(x: 1.0 + shift * 2.0, y: 0.5)
+                )
+                .frame(width: w, height: geo.size.height)
+            }
+        }
+    }
+}
+
+// MARK: - Expanding Rhythmic Pulse Wave (Style A Outer Heartbeat)
+
+struct GeminiPulseWaveOverlay: View {
+    let topRadius: CGFloat
+    let bottomRadius: CGFloat
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if active && !reduceMotion {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                let period = 2.6
+                let progress = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
+                let eased = 1 - pow(1 - progress, 2.4)
+                let fade = max(0, (1 - eased) * 0.52)
 
                 NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
-                    .stroke(gradient, style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
-                    .opacity(0.50 + phase * 0.38)
+                    .stroke(ObsidianTheme.geminiLinear, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                    .scaleEffect(x: 1.0 + 0.045 * eased, y: 1.0 + 0.09 * eased, anchor: .top)
+                    .opacity(fade)
+                    .blur(radius: 1.5 + 3.0 * eased)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+// MARK: - Inner Hardware Core & Internal Upward Light Sheen
+
+struct GeminiHardwareCore: View {
+    let style: NotchAppearanceStyle
+    let isOpened: Bool
+    let isPulsing: Bool
+    let topRadius: CGFloat
+    let bottomRadius: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let shape = NotchShape(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
+        ZStack {
+            // Pure hardware-matched velvet black core — zero gray seam with MacBook notch
+            shape.fill(isOpened ? ObsidianTheme.velvetCore : ObsidianTheme.hardwareBlack)
+
+            // Delicate upward chromatic reflection from bottom edge when opened
+            if isOpened && style != .pureBlack {
+                if style == .prismRibbon {
+                    VStack {
+                        Spacer()
+                        GeminiFlowingRibbonView(isAnimating: isPulsing)
+                            .frame(height: 36)
+                            .blur(radius: 20)
+                            .opacity(0.24)
+                    }
+                    .clipShape(shape)
+                } else {
+                    VStack {
+                        Spacer()
+                        RadialGradient(
+                            colors: [
+                                ObsidianTheme.geminiViolet.opacity(0.18),
+                                ObsidianTheme.geminiBlue.opacity(0.08),
+                                .clear
+                            ],
+                            center: UnitPoint(x: 0.5, y: 1.15),
+                            startRadius: 8,
+                            endRadius: 180
+                        )
+                        .frame(height: 80)
+                    }
+                    .clipShape(shape)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Precision Inner Border & Outer Plasma Aura (Applied Around Clipped Panel)
+
+struct GeminiShellBorderOverlay: View {
+    let style: NotchAppearanceStyle
+    let isOpened: Bool
+    let isPulsing: Bool
+    let isFast: Bool
+    let topRadius: CGFloat
+    let bottomRadius: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let edge = NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
+        Group {
+            switch style {
+            case .geminiPlasma:
+                if isOpened || isPulsing {
+                    GeminiConicGradientView(isAnimating: !reduceMotion, cycleDuration: isFast ? 3.0 : 4.8)
+                        .mask {
+                            edge.stroke(.white, style: StrokeStyle(lineWidth: isOpened ? 1.8 : 1.5, lineCap: .round, lineJoin: .round))
+                        }
+                        .opacity(isOpened ? 0.95 : 0.88)
+                }
+            case .prismRibbon:
+                if isOpened || isPulsing {
+                    ZStack {
+                        // Subtle titanium side contour
+                        edge.stroke(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.14), Color.white.opacity(0.05), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.85
+                        )
+
+                        // Concentrated high-energy flowing Gemini ribbon along the bottom curve
+                        GeminiFlowingRibbonView(isAnimating: !reduceMotion)
+                            .mask {
+                                edge.stroke(.white, style: StrokeStyle(lineWidth: isOpened ? 2.6 : 2.0, lineCap: .round, lineJoin: .round))
+                                    .mask(
+                                        LinearGradient(
+                                            colors: [.clear, .clear, .white.opacity(0.65), .white],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+                            }
+                    }
+                }
+            case .pureBlack:
+                if isOpened {
+                    edge.stroke(
+                        LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.06)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 0.75
+                    )
+                }
             }
         }
         .allowsHitTesting(false)
     }
 }
 
-// MARK: - Sculpted Smoked Glass Card
+struct GeminiOuterAuraBackground: View {
+    let style: NotchAppearanceStyle
+    let isOpened: Bool
+    let isPulsing: Bool
+    let isFast: Bool
+    let topRadius: CGFloat
+    let bottomRadius: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let edge = NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
+        let pad: CGFloat = 34
+
+        ZStack {
+            if style == .geminiPlasma && (isOpened || isPulsing) {
+                TimelineView(.animation(minimumInterval: !reduceMotion ? 1.0 / 24.0 : 1.0)) { timeline in
+                    let breath = !reduceMotion ? (sin(timeline.date.timeIntervalSinceReferenceDate * 2.1) * 0.5 + 0.5) : 0.6
+                    GeminiConicGradientView(isAnimating: !reduceMotion, cycleDuration: isFast ? 3.0 : 4.8)
+                        .mask {
+                            edge
+                                .stroke(.white, style: StrokeStyle(lineWidth: isOpened ? 10 : 7, lineCap: .round, lineJoin: .round))
+                                .padding(pad)
+                        }
+                        .blur(radius: isOpened ? 16 : 11)
+                        .opacity((isOpened ? 0.34 : 0.46) + breath * 0.24)
+                }
+
+                GeminiPulseWaveOverlay(
+                    topRadius: topRadius,
+                    bottomRadius: bottomRadius,
+                    active: isPulsing
+                )
+                .padding(pad)
+            } else if style == .prismRibbon && (isOpened || isPulsing) {
+                TimelineView(.animation(minimumInterval: !reduceMotion ? 1.0 / 24.0 : 1.0)) { timeline in
+                    let breath = !reduceMotion ? (sin(timeline.date.timeIntervalSinceReferenceDate * 2.2) * 0.5 + 0.5) : 0.6
+                    GeminiFlowingRibbonView(isAnimating: !reduceMotion)
+                        .mask {
+                            edge
+                                .stroke(.white, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                                .mask(
+                                    LinearGradient(
+                                        colors: [.clear, .clear, .white.opacity(0.55), .white],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .padding(pad)
+                        }
+                        .blur(radius: 14)
+                        .opacity(0.42 + breath * 0.28)
+                }
+            }
+        }
+        .padding(-pad)
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Subtle Surface Card Modifier (Only for Settings & Inspector)
 
 struct GlassCardModifier: ViewModifier {
-    var cornerRadius: CGFloat = 16
+    var cornerRadius: CGFloat = 14
     var isHighlighted: Bool = false
     var tint: Color? = nil
 
@@ -245,20 +440,11 @@ struct GlassCardModifier: ViewModifier {
         content
             .background {
                 ZStack {
-                    shape.fill(Color.white.opacity(isHighlighted ? 0.105 : 0.065))
-
-                    // Delicate top glass sheen
-                    LinearGradient(
-                        colors: [Color.white.opacity(isHighlighted ? 0.09 : 0.055), .clear],
-                        startPoint: .top,
-                        endPoint: .init(x: 0.5, y: 0.42)
-                    )
-                    .clipShape(shape)
-
+                    shape.fill(Color.white.opacity(isHighlighted ? 0.095 : 0.055))
                     if let tint {
                         shape.fill(tint.opacity(isHighlighted ? 0.16 : 0.09))
                     }
-                    shape.strokeBorder(ObsidianTheme.specularCardBorder, lineWidth: 0.75)
+                    shape.strokeBorder(ObsidianTheme.specularCardBorder, lineWidth: 0.7)
                 }
             }
             .clipShape(shape)
@@ -266,12 +452,12 @@ struct GlassCardModifier: ViewModifier {
 }
 
 extension View {
-    func obsidianCard(cornerRadius: CGFloat = 16, highlighted: Bool = false, tint: Color? = nil) -> some View {
+    func obsidianCard(cornerRadius: CGFloat = 14, highlighted: Bool = false, tint: Color? = nil) -> some View {
         modifier(GlassCardModifier(cornerRadius: cornerRadius, isHighlighted: highlighted, tint: tint))
     }
 }
 
-// MARK: - Tactile Glass Icon Button
+// MARK: - Tactile Controls
 
 struct GlassCircleButton: View {
     let systemName: String
@@ -288,36 +474,24 @@ struct GlassCircleButton: View {
             Image(systemName: systemName)
                 .font(.system(size: iconSize, weight: .semibold))
                 .foregroundStyle(
-                    prominent
-                        ? Color.black.opacity(0.90)
-                        : Color.white.opacity(isHovered ? 0.98 : 0.76)
+                    prominent ? Color.black.opacity(0.92) : Color.white.opacity(isHovered ? 0.98 : 0.76)
                 )
                 .frame(width: size, height: size)
                 .background {
                     if prominent {
                         Circle()
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color.white.opacity(isHovered ? 1.0 : 0.95), Color.white.opacity(isHovered ? 0.90 : 0.82)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .shadow(color: Color.white.opacity(isHovered ? 0.32 : 0.18), radius: 8, y: 2)
+                            .fill(Color.white.opacity(isHovered ? 1.0 : 0.94))
+                            .shadow(color: ObsidianTheme.geminiViolet.opacity(isHovered ? 0.55 : 0.35), radius: 10, y: 1)
                     } else {
                         Circle()
-                            .fill(Color.white.opacity(isHovered ? 0.16 : 0.07))
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(Color.white.opacity(isHovered ? 0.24 : 0.11), lineWidth: 0.65)
-                            )
+                            .fill(Color.white.opacity(isHovered ? 0.16 : 0.08))
                     }
                 }
                 .contentShape(Circle())
         }
         .buttonStyle(TactileScaleButtonStyle())
         .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.14)) { isHovered = hovering }
+            withAnimation(.easeOut(duration: 0.13)) { isHovered = hovering }
         }
         .help(helpText ?? "")
     }
@@ -331,23 +505,25 @@ struct TactileScaleButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - Organic Fluid Waveform Equalizer
+// MARK: - Rainbow Fluid Waveform Equalizer
 
 struct FluidWaveformView: View {
     let isPlaying: Bool
     let colors: [Color]
     var barCount: Int = 5
-    var barWidth: CGFloat = 2.2
-    var maxHeight: CGFloat = 13
+    var barWidth: CGFloat = 2.3
+    var maxHeight: CGFloat = 14
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         TimelineView(.animation(minimumInterval: (isPlaying && !reduceMotion) ? 1.0 / 30.0 : 1.0)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
-            let gradientColors = colors.isEmpty ? [Color.white, Color.white.opacity(0.65)] : colors
+            let gradientColors = colors.isEmpty
+                ? [ObsidianTheme.geminiBlue, ObsidianTheme.geminiViolet, ObsidianTheme.geminiPink]
+                : colors
 
             Canvas { ctx, size in
-                let spacing: CGFloat = 2.0
+                let spacing: CGFloat = 2.2
                 let totalW = CGFloat(barCount) * barWidth + CGFloat(max(0, barCount - 1)) * spacing
                 let startX = (size.width - totalW) / 2
                 let freqs: [Double] = [5.4, 7.2, 6.1, 8.3, 5.9, 6.8]
@@ -375,12 +551,12 @@ struct FluidWaveformView: View {
                         with: .linearGradient(
                             Gradient(colors: gradientColors),
                             startPoint: CGPoint(x: 0, y: 0),
-                            endPoint: CGPoint(x: size.width, y: size.height)
+                            endPoint: CGPoint(x: 0, y: size.height)
                         )
                     )
                 }
             }
         }
-        .frame(width: CGFloat(barCount) * (barWidth + 2.0), height: maxHeight + 2)
+        .frame(width: CGFloat(barCount) * (barWidth + 2.2), height: maxHeight + 2)
     }
 }

@@ -128,7 +128,7 @@ struct LumoraSettingsView: View {
 // MARK: - Appearance Tab
 
 private struct AppearanceSettingsTab: View {
-    @AppStorage(AppSettings.notchAppearanceStyleKey) private var styleRaw = NotchAppearanceStyle.liquidGlass.rawValue
+    @AppStorage(AppSettings.notchAppearanceStyleKey) private var styleRaw = NotchAppearanceStyle.geminiPlasma.rawValue
     @AppStorage(AppSettings.musicEdgeGlowEnabledKey) private var musicGlow = true
     @AppStorage(AppSettings.vibeGlowEnabledKey) private var vibeGlow = true
     @AppStorage(AppSettings.performanceMonitorEnabledKey) private var telemetry = true
@@ -265,7 +265,7 @@ private struct AppearanceSettingsTab: View {
     }
 
     private func styleCard(_ style: NotchAppearanceStyle) -> some View {
-        let selected = styleRaw == style.rawValue
+        let selected = NotchAppearanceStyle.resolve(styleRaw) == style
         return Button {
             withAnimation(.spring(duration: 0.25)) { styleRaw = style.rawValue }
         } label: {
@@ -274,19 +274,33 @@ private struct AppearanceSettingsTab: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(
                             LinearGradient(
-                                colors: [Color(red: 0.16, green: 0.20, blue: 0.34), Color(red: 0.08, green: 0.11, blue: 0.18)],
+                                colors: [Color(red: 0.11, green: 0.14, blue: 0.24), Color(red: 0.04, green: 0.05, blue: 0.09)],
                                 startPoint: .topLeading, endPoint: .bottomTrailing
                             )
                         )
-                        .frame(height: 54)
+                        .frame(height: 56)
 
                     NotchShape(topCornerRadius: 6, bottomCornerRadius: 12)
-                        .fill(previewFill(for: style))
-                        .overlay(
-                            NotchBottomEdge(topCornerRadius: 6, bottomCornerRadius: 12)
-                                .stroke(Color.white.opacity(style == .pureBlack ? 0.18 : 0.32), lineWidth: 0.8)
-                        )
-                        .frame(width: 96, height: 34)
+                        .fill(Color.black)
+                        .overlay {
+                            switch style {
+                            case .geminiPlasma:
+                                NotchBottomEdge(topCornerRadius: 6, bottomCornerRadius: 12)
+                                    .stroke(ObsidianTheme.geminiLinear, lineWidth: 2.0)
+                                    .shadow(color: ObsidianTheme.geminiViolet.opacity(0.8), radius: 5)
+                            case .prismRibbon:
+                                NotchBottomEdge(topCornerRadius: 6, bottomCornerRadius: 12)
+                                    .stroke(ObsidianTheme.geminiLinear, lineWidth: 2.4)
+                                    .mask(
+                                        LinearGradient(colors: [.clear, .clear, .white], startPoint: .top, endPoint: .bottom)
+                                    )
+                                    .shadow(color: ObsidianTheme.geminiPink.opacity(0.8), radius: 5)
+                            case .pureBlack:
+                                NotchBottomEdge(topCornerRadius: 6, bottomCornerRadius: 12)
+                                    .stroke(Color.white.opacity(0.22), lineWidth: 0.8)
+                            }
+                        }
+                        .frame(width: 98, height: 34)
                 }
 
                 Text(style.displayName)
@@ -295,20 +309,9 @@ private struct AppearanceSettingsTab: View {
             }
             .padding(8)
             .frame(maxWidth: .infinity)
-            .obsidianCard(cornerRadius: 14, highlighted: selected, tint: selected ? ObsidianTheme.sky : nil)
+            .obsidianCard(cornerRadius: 14, highlighted: selected, tint: selected ? ObsidianTheme.geminiViolet : nil)
         }
         .buttonStyle(TactileScaleButtonStyle())
-    }
-
-    private func previewFill(for style: NotchAppearanceStyle) -> LinearGradient {
-        switch style {
-        case .liquidGlass:
-            return LinearGradient(colors: [Color(red: 0.09, green: 0.12, blue: 0.18).opacity(0.88), Color.black.opacity(0.82)], startPoint: .top, endPoint: .bottom)
-        case .adaptiveArtwork:
-            return LinearGradient(colors: [Color(red: 0.38, green: 0.22, blue: 0.52), Color(red: 0.12, green: 0.16, blue: 0.28)], startPoint: .topLeading, endPoint: .bottomTrailing)
-        case .pureBlack:
-            return LinearGradient(colors: [Color.black, Color(red: 0.04, green: 0.04, blue: 0.05)], startPoint: .top, endPoint: .bottom)
-        }
     }
 
     private func toggleRow(_ title: String, icon: String, isOn: Binding<Bool>) -> some View {

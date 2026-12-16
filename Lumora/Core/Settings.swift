@@ -28,38 +28,38 @@ enum NotificationSound: String, CaseIterable, Identifiable {
 }
 
 enum NotchAppearanceStyle: String, CaseIterable, Identifiable {
-    case liquidGlass
-    case adaptiveArtwork
+    case geminiPlasma
+    case prismRibbon
     case pureBlack
 
     nonisolated var id: String { rawValue }
+    nonisolated static var availableCases: [NotchAppearanceStyle] { allCases }
 
-    nonisolated static var availableCases: [NotchAppearanceStyle] {
-        if #available(macOS 26.0, *) { return allCases }
-        return allCases.filter { $0 != .liquidGlass }
-    }
-
-    nonisolated var resolvedForCurrentSystem: NotchAppearanceStyle {
-        if self == .liquidGlass {
-            if #available(macOS 26.0, *) { return self }
-            return .adaptiveArtwork
-        }
-        return self
+    nonisolated static func resolve(_ raw: String) -> NotchAppearanceStyle {
+        NotchAppearanceStyle(rawValue: raw) ?? .geminiPlasma
     }
 
     nonisolated var displayName: String {
         switch self {
-        case .liquidGlass: return "Obsidian Glass"
-        case .adaptiveArtwork: return "Ambient Art"
+        case .geminiPlasma: return "Gemini Plasma"
+        case .prismRibbon: return "Prism Ribbon"
         case .pureBlack: return "Pure OLED"
+        }
+    }
+
+    nonisolated var shortBadge: String {
+        switch self {
+        case .geminiPlasma: return "PLASMA"
+        case .prismRibbon: return "RIBBON"
+        case .pureBlack: return "OLED"
         }
     }
 
     nonisolated var subtitle: String {
         switch self {
-        case .liquidGlass: return "Translucent obsidian with macOS Liquid Glass depth"
-        case .adaptiveArtwork: return "Atmospheric tint extracted from album artwork"
-        case .pureBlack: return "Seamless matte hardware fusion with hairline rim"
+        case .geminiPlasma: return "Rotating Gemini rainbow plasma aura & rhythmic pulse"
+        case .prismRibbon: return "Compact wide layout with flowing bottom prism energy wave"
+        case .pureBlack: return "Seamless matte hardware fusion with subtle hairline rim"
         }
     }
 }
@@ -82,12 +82,8 @@ enum AppSettings {
     nonisolated static let debugLogEnabledKey = "debugLogEnabled"
 
     nonisolated static func registerDefaults() {
-        let defaultStyle: NotchAppearanceStyle = {
-            if #available(macOS 26.0, *) { return .liquidGlass }
-            return .adaptiveArtwork
-        }()
         defaults.register(defaults: [
-            notchAppearanceStyleKey: defaultStyle.rawValue,
+            notchAppearanceStyleKey: NotchAppearanceStyle.geminiPlasma.rawValue,
             musicEdgeGlowEnabledKey: true,
             vibeGlowEnabledKey: true,
             performanceMonitorEnabledKey: true,
@@ -114,11 +110,8 @@ enum AppSettings {
     }
 
     nonisolated static var notchAppearanceStyle: NotchAppearanceStyle {
-        get {
-            (NotchAppearanceStyle(rawValue: defaults.string(forKey: notchAppearanceStyleKey) ?? "") ?? .liquidGlass)
-                .resolvedForCurrentSystem
-        }
-        set { defaults.set(newValue.resolvedForCurrentSystem.rawValue, forKey: notchAppearanceStyleKey) }
+        get { NotchAppearanceStyle.resolve(defaults.string(forKey: notchAppearanceStyleKey) ?? "") }
+        set { defaults.set(newValue.rawValue, forKey: notchAppearanceStyleKey) }
     }
 
     nonisolated static var autoInstallHooks: Bool {

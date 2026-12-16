@@ -82,17 +82,16 @@ final class NotchViewModel: ObservableObject {
             width = min(screenRect.width * 0.44, 520)
             fallbackHeight = 420
         case .home:
-            width = min(screenRect.width * 0.42, 488)
-            let musicH: CGFloat = homeShowsMusic ? 120 : 0
-            let telemetryH: CGFloat = homeShowsTelemetry ? 46 : 0
+            width = min(screenRect.width * 0.42, 476)
+            let musicH: CGFloat = homeShowsMusic ? 86 : 0
             let sessionsH: CGFloat = homeSessionCount > 0
-                ? min(CGFloat(homeSessionCount), 3.2) * 62 + 32
-                : (homeShowsMusic ? 44 : 84)
-            fallbackHeight = headerHeight + 22 + musicH + telemetryH + sessionsH
+                ? min(CGFloat(homeSessionCount), 3.0) * 42 + 12
+                : (homeShowsMusic ? 30 : 48)
+            fallbackHeight = headerHeight + 22 + musicH + sessionsH
         }
 
-        let targetHeight = measuredContentHeight > 40 ? (measuredContentHeight + headerHeight + 16) : fallbackHeight
-        let cappedHeight = min(max(targetHeight, 120), max(160, windowHeight - 24))
+        let targetHeight = measuredContentHeight > 30 ? (measuredContentHeight + headerHeight + 18) : fallbackHeight
+        let cappedHeight = min(max(targetHeight, 96), max(160, windowHeight - 24))
         return CGSize(width: width, height: cappedHeight)
     }
 

@@ -2,7 +2,7 @@
 //  CompactMusicActivityView.swift
 //  Lumora
 //
-//  Symmetric Dynamic Island closed-state music wings around the physical notch.
+//  Symmetric Dynamic Island closed-state wings with Gemini rainbow spectrum.
 //
 
 import AppKit
@@ -11,29 +11,23 @@ import SwiftUI
 struct CompactMusicActivityView: View {
     @ObservedObject var musicManager: MusicManager
 
-    private var accentColors: [Color] {
-        musicManager.hasArtworkGradient
-            ? musicManager.artworkGradient.map(Color.init(nsColor:))
-            : [Color.white.opacity(0.95), Color.white.opacity(0.65)]
-    }
-
     var body: some View {
         HStack(spacing: 0) {
-            // Left Wing: luminous continuous-corner artwork
-            artworkBadge
-                .padding(.leading, 8)
+            HStack(spacing: 5) {
+                artworkBadge
+            }
+            .padding(.leading, 9)
 
             Spacer(minLength: 0)
 
-            // Right Wing: organic fluid spectrum
             FluidWaveformView(
                 isPlaying: musicManager.playbackState.isPlaying,
-                colors: accentColors,
+                colors: [ObsidianTheme.geminiBlue, ObsidianTheme.geminiViolet, ObsidianTheme.geminiPink],
                 barCount: 4,
                 barWidth: 2.2,
                 maxHeight: 12
             )
-            .padding(.trailing, 9)
+            .padding(.trailing, 10)
         }
     }
 
@@ -45,16 +39,17 @@ struct CompactMusicActivityView: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                Image(systemName: "music.note")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
+                LinearGradient(
+                    colors: [ObsidianTheme.geminiBlue, ObsidianTheme.geminiViolet, ObsidianTheme.geminiPink],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
             }
         }
-        .frame(width: 19, height: 19)
-        .background(Color.white.opacity(0.08))
+        .frame(width: 18, height: 18)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
-        .scaleEffect(musicManager.playbackState.isPlaying ? 1.0 : 0.92)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5))
+        .scaleEffect(musicManager.playbackState.isPlaying ? 1.0 : 0.90)
         .animation(.spring(duration: 0.35, bounce: 0.25), value: musicManager.playbackState.isPlaying)
     }
 }

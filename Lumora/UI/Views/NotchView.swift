@@ -2,7 +2,7 @@
 //  NotchView.swift
 //  Lumora
 //
-//  Flagship Obsidian Liquid Glass Dynamic Island main view.
+//  Gemini Rainbow Pulse & Prism Ribbon Dynamic Island main view.
 //
 
 import AppKit
@@ -24,9 +24,8 @@ struct NotchView: View {
     @StateObject private var performanceMonitor = PerformanceMonitor()
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    @AppStorage(AppSettings.notchAppearanceStyleKey) private var appearanceStyleRaw = NotchAppearanceStyle.liquidGlass.rawValue
+    @AppStorage(AppSettings.notchAppearanceStyleKey) private var appearanceStyleRaw = NotchAppearanceStyle.geminiPlasma.rawValue
     @AppStorage(AppSettings.musicEdgeGlowEnabledKey) private var musicEdgeGlowEnabled = true
     @AppStorage(AppSettings.vibeGlowEnabledKey) private var vibeGlowEnabled = true
     @AppStorage(AppSettings.performanceMonitorEnabledKey) private var telemetryEnabled = true
@@ -37,15 +36,11 @@ struct NotchView: View {
     @State private var previousPendingIds: Set<String> = []
     @State private var previousWaitingIds: Set<String> = []
     @State private var waitingTimestamps: [String: Date] = [:]
-    @State private var carouselFront: SessionProvider?
-
-    private let carouselTimer = Timer.publish(every: 2.2, on: .main, in: .common).autoconnect()
 
     // MARK: - Derived State
 
     private var appearanceStyle: NotchAppearanceStyle {
-        if reduceTransparency { return .pureBlack }
-        return (NotchAppearanceStyle(rawValue: appearanceStyleRaw) ?? .liquidGlass).resolvedForCurrentSystem
+        NotchAppearanceStyle.resolve(appearanceStyleRaw)
     }
 
     private var activeProcessingProviders: [SessionProvider] {
@@ -79,6 +74,12 @@ struct NotchView: View {
         isAnyProcessing || hasPendingPermission || hasWaitingForInput
     }
 
+    private var isPulsing: Bool {
+        let musicPulse = musicManager.isVisible && musicManager.playbackState.isPlaying && musicEdgeGlowEnabled
+        let aiPulse = (isAnyProcessing || hasPendingPermission) && vibeGlowEnabled
+        return viewModel.status == .opened ? (appearanceStyle != .pureBlack) : (musicPulse || aiPulse)
+    }
+
     private var shouldShowPanel: Bool {
         !viewModel.hasPhysicalNotch || viewModel.status != .closed
             || isAnyProcessing || hasPendingPermission || hasWaitingForInput
@@ -110,26 +111,11 @@ struct NotchView: View {
         closedNotchSize.width + expansionWidth
     }
 
-    private var accentColors: [Color] {
-        if musicManager.isVisible && musicManager.hasArtworkGradient {
-            return musicManager.artworkGradient.map(Color.init(nsColor:))
-        }
-        return []
-    }
-
-    private var closedEdgeAuraColors: [Color]? {
-        guard viewModel.status == .closed else { return nil }
-        if isAnyProcessing && vibeGlowEnabled {
-            let lead = ObsidianTheme.providerTint(activeProcessingProviders.first ?? .claude)
-            return [lead, ObsidianTheme.violet, ObsidianTheme.sky]
-        }
-        if hasPendingPermission {
-            return [ObsidianTheme.amber, ObsidianTheme.coral, ObsidianTheme.amber]
-        }
-        if musicManager.isVisible && musicManager.playbackState.isPlaying && musicEdgeGlowEnabled {
-            return musicManager.edgeGlowGradient.map(Color.init(nsColor:))
-        }
-        return nil
+    private var panelShape: NotchShape {
+        NotchShape(
+            topCornerRadius: viewModel.animatedTopCornerRadius,
+            bottomCornerRadius: viewModel.animatedBottomCornerRadius
+        )
     }
 
     // MARK: - Body
@@ -195,21 +181,16 @@ struct NotchView: View {
 
     // MARK: - Panel Shell
 
-    private var panelShape: NotchShape {
-        NotchShape(
-            topCornerRadius: viewModel.animatedTopCornerRadius,
-            bottomCornerRadius: viewModel.animatedBottomCornerRadius
-        )
-    }
-
     private var panel: some View {
-        VStack(alignment: .center, spacing: 0) {
-            headerRow
+        let contentWidth = max(220, viewModel.openedSize.width - 36)
+
+        return VStack(alignment: .center, spacing: 0) {
+            headerRow(contentWidth: contentWidth)
                 .frame(height: viewModel.headerHeight)
 
             if viewModel.status == .opened {
                 expandedBody
-                    .frame(width: viewModel.openedSize.width - 28, alignment: .top)
+                    .frame(width: contentWidth, alignment: .top)
                     .background {
                         GeometryReader { geo in
                             Color.clear.preference(key: ContentHeightPreferenceKey.self, value: geo.size.height)
@@ -223,39 +204,47 @@ struct NotchView: View {
                     .transition(.panelContent(reduceMotion: reduceMotion))
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.bottom, viewModel.status == .opened ? 15 : 0)
+        .padding(.horizontal, 18)
+        .padding(.bottom, viewModel.status == .opened ? 16 : 0)
         .frame(width: notchSize.width, height: notchSize.height, alignment: .top)
         .background(PanelPresentationReader(presentation: viewModel.panelPresentation).allowsHitTesting(false))
         .background {
-            ObsidianShellBackground(
+            GeminiHardwareCore(
                 style: appearanceStyle,
                 isOpened: viewModel.status == .opened,
+                isPulsing: isPulsing,
                 topRadius: viewModel.animatedTopCornerRadius,
-                bottomRadius: viewModel.animatedBottomCornerRadius,
-                accentColors: accentColors,
-                hasArtworkTint: musicManager.isVisible && musicManager.hasArtworkGradient
+                bottomRadius: viewModel.animatedBottomCornerRadius
             )
         }
+        // Strictly clip inner content inside the morphing top-center notch silhouette
         .clipShape(panelShape)
+        // Precision chromatic edge border hugs the exact clipped silhouette
         .overlay {
-            if let auraColors = closedEdgeAuraColors {
-                ObsidianEdgeAura(
-                    topRadius: viewModel.animatedTopCornerRadius,
-                    bottomRadius: viewModel.animatedBottomCornerRadius,
-                    colors: auraColors,
-                    isAnimated: true
-                )
-            }
+            GeminiShellBorderOverlay(
+                style: appearanceStyle,
+                isOpened: viewModel.status == .opened,
+                isPulsing: isPulsing,
+                isFast: hasPendingPermission || isAnyProcessing,
+                topRadius: viewModel.animatedTopCornerRadius,
+                bottomRadius: viewModel.animatedBottomCornerRadius
+            )
+        }
+        // Outer luminous Gemini Plasma halo & pulse wave bloom freely outside the silhouette
+        .background {
+            GeminiOuterAuraBackground(
+                style: appearanceStyle,
+                isOpened: viewModel.status == .opened,
+                isPulsing: isPulsing,
+                isFast: hasPendingPermission || isAnyProcessing,
+                topRadius: viewModel.animatedTopCornerRadius,
+                bottomRadius: viewModel.animatedBottomCornerRadius
+            )
         }
         .shadow(
-            color: viewModel.status == .opened ? Color.black.opacity(0.50) : (isHovering ? Color.black.opacity(0.30) : .clear),
-            radius: viewModel.status == .opened ? 28 : 8,
+            color: viewModel.status == .opened ? Color.black.opacity(0.62) : (isHovering ? Color.black.opacity(0.30) : .clear),
+            radius: viewModel.status == .opened ? 26 : 8,
             y: viewModel.status == .opened ? 12 : 3
-        )
-        .scaleEffect(
-            viewModel.status != .opened && isHovering && !reduceMotion ? 1.015 : 1.0,
-            anchor: .top
         )
         .animation(
             reduceMotion ? nil : (viewModel.status == .opened ? .panelOpen : .panelClose),
@@ -265,7 +254,6 @@ struct NotchView: View {
             reduceMotion ? nil : (viewModel.status == .opened ? .panelOpen : .panelClose),
             value: viewModel.status
         )
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: musicManager.playbackState.artworkData)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isBouncing)
         .contentShape(panelShape)
         .onHover { hovering in
@@ -278,66 +266,51 @@ struct NotchView: View {
         }
     }
 
-    // MARK: - Header Row
+    // MARK: - Header Row (Straddles Physical Camera Notch Cleanly)
 
     @ViewBuilder
-    private var headerRow: some View {
+    private func headerRow(contentWidth: CGFloat) -> some View {
         if showCompactMusic {
             CompactMusicActivityView(musicManager: musicManager)
                 .frame(width: closedContentWidth, height: closedNotchSize.height)
                 .transition(.panelCompact(reduceMotion: reduceMotion))
         } else if viewModel.status == .opened {
             HStack(spacing: 8) {
+                // Left of camera notch: Gemini Sparkle + Lumora
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(headerStatusColor)
-                        .frame(width: 6.5, height: 6.5)
-                        .shadow(color: headerStatusColor.opacity(0.75), radius: 4)
-
+                    GeminiSparkleIcon(size: 13, animate: isPulsing)
                     Text("Lumora")
                         .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                         .tracking(0.3)
-                        .foregroundStyle(Color.white.opacity(0.78))
-
-                    Text(headerBadgeText)
-                        .font(.system(size: 9, weight: .bold))
-                        .tracking(0.7)
-                        .foregroundStyle(headerStatusColor.opacity(0.95))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(headerStatusColor.opacity(0.14), in: Capsule())
+                        .foregroundStyle(Color.white.opacity(0.84))
                 }
 
                 Spacer()
 
-                HStack(spacing: 5) {
+                // Right of camera notch: whisper-clean inline telemetry + quick style & settings
+                HStack(spacing: 8) {
+                    if telemetryEnabled {
+                        inlineTelemetryText
+                    }
+
                     GlassCircleButton(
                         systemName: "sparkles",
-                        size: 22,
+                        size: 21,
                         iconSize: 9.5,
-                        helpText: "Switch Material (\(appearanceStyle.displayName))",
+                        helpText: "Switch Style (\(appearanceStyle.displayName))",
                         action: cycleAppearanceStyle
                     )
 
                     GlassCircleButton(
                         systemName: "gearshape.fill",
-                        size: 22,
-                        iconSize: 10,
+                        size: 21,
+                        iconSize: 9.5,
                         helpText: "Settings (⌘,)",
                         action: { viewModel.openSettingsWindow() }
                     )
-
-                    GlassCircleButton(
-                        systemName: "chevron.up",
-                        size: 22,
-                        iconSize: 9.5,
-                        helpText: "Collapse (Esc)",
-                        action: { viewModel.notchClose() }
-                    )
                 }
             }
-            .padding(.horizontal, 2)
-            .frame(width: viewModel.openedSize.width - 28)
+            .frame(width: contentWidth)
             .transition(.panelContent(reduceMotion: reduceMotion))
         } else {
             closedAgentWings
@@ -347,50 +320,34 @@ struct NotchView: View {
         }
     }
 
-    private func cycleAppearanceStyle() {
-        let all = NotchAppearanceStyle.availableCases
-        guard let idx = all.firstIndex(of: appearanceStyle) else { return }
-        let next = all[(idx + 1) % all.count]
-        withAnimation(.easeInOut(duration: 0.28)) {
-            appearanceStyleRaw = next.rawValue
+    private var inlineTelemetryText: some View {
+        let s = performanceMonitor.snapshot
+        let cpu = "\(Int((s.cpuUsage * 100).rounded()))%"
+        let bat = s.batteryLevel.map { "\(Int(($0 * 100).rounded()))%" } ?? "AC"
+        return HStack(spacing: 6) {
+            Text(cpu)
+                .foregroundStyle(s.cpuUsage > 0.7 ? ObsidianTheme.amber : Color.white.opacity(0.46))
+            Text("·")
+                .foregroundStyle(Color.white.opacity(0.22))
+            Text(bat)
+                .foregroundStyle(s.isCharging ? ObsidianTheme.emerald : Color.white.opacity(0.46))
         }
-    }
-
-    private var headerBadgeText: String {
-        if hasPendingPermission { return "APPROVE" }
-        if isAnyProcessing { return "ACTIVE" }
-        if musicManager.playbackState.isPlaying { return "LIVE" }
-        return appearanceStyle == .liquidGlass ? "GLASS" : (appearanceStyle == .adaptiveArtwork ? "ART" : "OLED")
+        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+        .monospacedDigit()
     }
 
     private var closedAgentWings: some View {
         HStack(spacing: 0) {
             if showHeaderAgentActivity {
                 HStack(spacing: 4) {
-                    if let front = resolvedCarouselProvider {
-                        AgentIcon(
-                            provider: front,
-                            size: 15,
-                            color: ObsidianTheme.providerTint(front),
-                            animate: !reduceMotion
-                        )
-                        .onReceive(carouselTimer) { _ in
-                            let active = activeProcessingProviders
-                            guard active.count > 1 else { return }
-                            let idx = carouselFront.flatMap { active.firstIndex(of: $0) } ?? 0
-                            withAnimation(.easeInOut(duration: 0.4)) {
-                                carouselFront = active[(idx + 1) % active.count]
-                            }
-                        }
-                    }
-
+                    GeminiSparkleIcon(size: 13.5, animate: isAnyProcessing || hasPendingPermission)
                     if hasPendingPermission {
                         Image(systemName: "exclamationmark.circle.fill")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(ObsidianTheme.amber)
                     }
                 }
-                .padding(.leading, 8)
+                .padding(.leading, 9)
             }
 
             Spacer(minLength: 0)
@@ -398,56 +355,70 @@ struct NotchView: View {
             if showHeaderAgentActivity {
                 Group {
                     if isAnyProcessing || hasPendingPermission {
-                        ProcessingSpinner(color: ObsidianTheme.providerTint(resolvedCarouselProvider ?? .claude))
+                        ProcessingSpinner(color: ObsidianTheme.geminiViolet)
                     } else if hasWaitingForInput {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 12.5))
                             .foregroundStyle(ObsidianTheme.emerald)
                     }
                 }
-                .padding(.trailing, 8)
+                .padding(.trailing, 9)
             }
         }
     }
 
-    private var resolvedCarouselProvider: SessionProvider? {
-        let active = activeProcessingProviders
-        if let front = carouselFront, active.contains(front) { return front }
-        return active.first
-    }
-
-    private var headerStatusColor: Color {
-        if hasPendingPermission { return ObsidianTheme.amber }
-        if isAnyProcessing { return ObsidianTheme.providerTint(activeProcessingProviders.first ?? .claude) }
-        if musicManager.playbackState.isPlaying { return accentColors.first ?? ObsidianTheme.emerald }
-        return ObsidianTheme.sky
-    }
-
-    // MARK: - Expanded Body
+    // MARK: - Expanded Body (Style A Borderless Vertical vs Style B Editorial Wide Split)
 
     @ViewBuilder
     private var expandedBody: some View {
         switch viewModel.contentType {
         case .home:
-            VStack(spacing: 10) {
-                if musicManager.isVisible {
-                    MusicCardView(musicManager: musicManager) {
+            if appearanceStyle == .prismRibbon && musicManager.isVisible {
+                // Style B: Compact wide 2-column editorial split (Music left | Hairline | AI right)
+                HStack(alignment: .center, spacing: 14) {
+                    MusicCardView(musicManager: musicManager, compactHorizontal: true) {
                         musicManager.openSourceApp()
                         viewModel.notchClose()
                     }
-                }
+                    .frame(maxWidth: .infinity)
 
-                SessionListView(
-                    sessionMonitor: sessionMonitor,
-                    viewModel: viewModel,
-                    hasMusicVisible: musicManager.isVisible
-                )
+                    Rectangle()
+                        .fill(ObsidianTheme.hairline)
+                        .frame(width: 0.75, height: 56)
 
-                if telemetryEnabled {
-                    TelemetryBarView(monitor: performanceMonitor)
+                    SessionListView(
+                        sessionMonitor: sessionMonitor,
+                        viewModel: viewModel,
+                        hasMusicVisible: true,
+                        compactSideColumn: true
+                    )
+                    .frame(width: 170)
                 }
+                .padding(.top, 8)
+                .padding(.bottom, 4)
+            } else {
+                // Style A (Gemini Plasma) & Pure OLED: Borderless stacked floating content
+                VStack(spacing: 10) {
+                    if musicManager.isVisible {
+                        MusicCardView(musicManager: musicManager, compactHorizontal: false) {
+                            musicManager.openSourceApp()
+                            viewModel.notchClose()
+                        }
+
+                        Rectangle()
+                            .fill(ObsidianTheme.hairline)
+                            .frame(height: 0.7)
+                    }
+
+                    SessionListView(
+                        sessionMonitor: sessionMonitor,
+                        viewModel: viewModel,
+                        hasMusicVisible: musicManager.isVisible,
+                        compactSideColumn: false
+                    )
+                }
+                .padding(.top, 6)
             }
-            .padding(.top, 5)
 
         case .inspect(let session):
             SessionInspectorView(
@@ -455,11 +426,20 @@ struct NotchView: View {
                 sessionMonitor: sessionMonitor,
                 viewModel: viewModel
             )
-            .padding(.top, 5)
+            .padding(.top, 6)
         }
     }
 
-    // MARK: - Sync & Notifications
+    // MARK: - Actions & Sync
+
+    private func cycleAppearanceStyle() {
+        let all = NotchAppearanceStyle.availableCases
+        guard let idx = all.firstIndex(of: appearanceStyle) else { return }
+        let next = all[(idx + 1) % all.count]
+        withAnimation(.spring(duration: 0.34, bounce: 0.12)) {
+            appearanceStyleRaw = next.rawValue
+        }
+    }
 
     private func syncLayoutFlags() {
         viewModel.homeSessionCount = sessionMonitor.instances.count
