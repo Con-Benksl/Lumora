@@ -44,11 +44,12 @@ extension AnyTransition {
     static func panelContent(reduceMotion: Bool) -> AnyTransition {
         guard !reduceMotion else { return .identity }
         return .asymmetric(
-            insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top))
-                .combined(with: .offset(y: -4))
-                .animation(.spring(duration: 0.28, bounce: 0.06).delay(0.05)),
-            removal: .opacity.combined(with: .offset(y: -4))
-                .animation(.easeOut(duration: 0.10))
+            insertion: .opacity
+                .combined(with: .scale(scale: 0.92, anchor: .top))
+                .animation(.spring(duration: 0.30, bounce: 0.08).delay(0.04)),
+            removal: .opacity
+                .combined(with: .scale(scale: 0.94, anchor: .top))
+                .animation(.easeOut(duration: 0.11))
         )
     }
 

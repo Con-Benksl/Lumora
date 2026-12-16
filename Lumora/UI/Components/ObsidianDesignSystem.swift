@@ -59,9 +59,8 @@ struct ObsidianShellBackground: View {
 
     var body: some View {
         ZStack {
-            if !isOpened {
-                shape.fill(Color.black)
-            } else {
+            // Continuous expanded material layer (fades smoothly in/out inside the SAME morphing shape)
+            Group {
                 switch style {
                 case .liquidGlass:
                     liquidGlassSurface
@@ -71,15 +70,19 @@ struct ObsidianShellBackground: View {
                     pureOLEDSurface
                 }
             }
+            .opacity(isOpened ? 1 : 0)
+
+            // Hardware-matched pure black notch layer for closed state
+            shape
+                .fill(Color.black)
+                .opacity(isOpened ? 0 : 1)
         }
         .clipShape(shape)
         .overlay {
-            if isOpened {
-                // Outer dark contact rim keeps crisp contrast on bright white apps
+            ZStack {
                 NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
                     .stroke(Color.black.opacity(0.45), lineWidth: 1.6)
 
-                // Inner luminous machined glass rim
                 NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
                     .stroke(
                         style == .pureBlack
@@ -88,6 +91,7 @@ struct ObsidianShellBackground: View {
                         lineWidth: 0.85
                     )
             }
+            .opacity(isOpened ? 1 : 0)
         }
     }
 

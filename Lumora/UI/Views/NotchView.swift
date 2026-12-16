@@ -195,14 +195,21 @@ struct NotchView: View {
 
     // MARK: - Panel Shell
 
+    private var panelShape: NotchShape {
+        NotchShape(
+            topCornerRadius: viewModel.animatedTopCornerRadius,
+            bottomCornerRadius: viewModel.animatedBottomCornerRadius
+        )
+    }
+
     private var panel: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .center, spacing: 0) {
             headerRow
                 .frame(height: viewModel.headerHeight)
 
             if viewModel.status == .opened {
                 expandedBody
-                    .frame(width: viewModel.openedSize.width - 28)
+                    .frame(width: viewModel.openedSize.width - 28, alignment: .top)
                     .background {
                         GeometryReader { geo in
                             Color.clear.preference(key: ContentHeightPreferenceKey.self, value: geo.size.height)
@@ -216,10 +223,6 @@ struct NotchView: View {
                     .transition(.panelContent(reduceMotion: reduceMotion))
             }
         }
-        .frame(
-            width: viewModel.status == .opened ? viewModel.openedSize.width - 28 : closedContentWidth,
-            alignment: .top
-        )
         .padding(.horizontal, 14)
         .padding(.bottom, viewModel.status == .opened ? 15 : 0)
         .frame(width: notchSize.width, height: notchSize.height, alignment: .top)
@@ -234,6 +237,7 @@ struct NotchView: View {
                 hasArtworkTint: musicManager.isVisible && musicManager.hasArtworkGradient
             )
         }
+        .clipShape(panelShape)
         .overlay {
             if let auraColors = closedEdgeAuraColors {
                 ObsidianEdgeAura(
@@ -253,11 +257,17 @@ struct NotchView: View {
             viewModel.status != .opened && isHovering && !reduceMotion ? 1.015 : 1.0,
             anchor: .top
         )
-        .animation(reduceMotion ? nil : (viewModel.status == .opened ? .panelOpen : .panelClose), value: viewModel.status)
-        .animation(reduceMotion ? nil : .notchMorph, value: notchSize)
+        .animation(
+            reduceMotion ? nil : (viewModel.status == .opened ? .panelOpen : .panelClose),
+            value: notchSize
+        )
+        .animation(
+            reduceMotion ? nil : (viewModel.status == .opened ? .panelOpen : .panelClose),
+            value: viewModel.status
+        )
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: musicManager.playbackState.artworkData)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isBouncing)
-        .contentShape(Rectangle())
+        .contentShape(panelShape)
         .onHover { hovering in
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { isHovering = hovering }
         }
@@ -327,6 +337,7 @@ struct NotchView: View {
                 }
             }
             .padding(.horizontal, 2)
+            .frame(width: viewModel.openedSize.width - 28)
             .transition(.panelContent(reduceMotion: reduceMotion))
         } else {
             closedAgentWings
