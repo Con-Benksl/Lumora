@@ -12,6 +12,7 @@ struct SessionListView: View {
     @ObservedObject private var l10n = LocalizationManager.shared
     let hasMusicVisible: Bool
     var compactSideColumn: Bool = false
+    @State private var cachedInstalledAgents: [SessionProvider] = []
 
     private var sortedInstances: [SessionState] {
         sessionMonitor.instances.sorted { a, b in
@@ -25,6 +26,7 @@ struct SessionListView: View {
         Group {
             if compactSideColumn { ribbonSideColumn } else { plasmaRowStack }
         }
+        .onAppear { refreshInstalledAgentsAsync() }
         .onReceive(viewModel.$keyboardActivateTrigger) { trigger in
             guard trigger != nil, viewModel.keyboardSelectedIndex >= 0, viewModel.keyboardSelectedIndex < sortedInstances.count else { return }
             let target = sortedInstances[viewModel.keyboardSelectedIndex]
@@ -55,8 +57,16 @@ struct SessionListView: View {
                                 session: session, isSelected: index == viewModel.keyboardSelectedIndex,
                                 onInspect: { sessionMonitor.refreshPreview(sessionId: session.sessionId); viewModel.inspect(session) },
                                 onFocus: { WindowFocusService.focus(session: session) },
-                                onApprove: { sessionMonitor.approvePermission(sessionId: session.sessionId) },
-                                onDeny: { sessionMonitor.denyPermission(sessionId: session.sessionId) },
+                                onApprove: {
+                                    if let tid = session.pendingToolId {
+                                        sessionMonitor.approvePermission(sessionId: session.sessionId, toolUseId: tid)
+                                    }
+                                },
+                                onDeny: {
+                                    if let tid = session.pendingToolId {
+                                        sessionMonitor.denyPermission(sessionId: session.sessionId, toolUseId: tid)
+                                    }
+                                },
                                 onArchive: { sessionMonitor.archiveSession(sessionId: session.sessionId) }
                             )
                         }
@@ -85,10 +95,10 @@ struct SessionListView: View {
                     .font(.system(size: 11, design: top.pendingToolName != nil ? .monospaced : .default))
                     .foregroundStyle(.white.opacity(0.55)).lineLimit(1)
 
-                if top.phase.isWaitingForApproval {
+                if top.phase.isWaitingForApproval, let tid = top.pendingToolId {
                     ApprovalPills(
-                        onDeny: { sessionMonitor.denyPermission(sessionId: top.sessionId) },
-                        onApprove: { sessionMonitor.approvePermission(sessionId: top.sessionId) }
+                        onDeny: { sessionMonitor.denyPermission(sessionId: top.sessionId, toolUseId: tid) },
+                        onApprove: { sessionMonitor.approvePermission(sessionId: top.sessionId, toolUseId: tid) }
                     ).padding(.top, 1)
                 } else {
                     HStack(spacing: 6) {
@@ -125,10 +135,16 @@ struct SessionListView: View {
     }
 
     private func activeAgentSummary(limit: Int) -> String {
-        let installed = SessionProvider.allCases.filter { AgentHookManager.isInstalled(for: $0) }
-        let list = installed.isEmpty ? [.antigravity, .claude, .codex, .cursor] : installed
+        let list = cachedInstalledAgents.isEmpty ? [.antigravity, .claude, .codex, .cursor] : cachedInstalledAgents
         let head = list.prefix(limit).map(\.displayName).joined(separator: " · ")
         return list.count > limit ? "\(head) +\(list.count - limit)" : head
+    }
+
+    private func refreshInstalledAgentsAsync() {
+        Task.detached(priority: .utility) {
+            let active = SessionProvider.allCases.filter { AgentHookManager.isInstalled(for: $0) }
+            await MainActor.run { cachedInstalledAgents = active }
+        }
     }
 }
 

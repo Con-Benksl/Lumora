@@ -2,7 +2,9 @@
 //  SessionStore.swift
 //  Lumora
 //
-//  Single-pipeline actor store for all 10 AI coding agent providers.
+//  Single-pipeline actor store for all 10 AI coding agent providers, with
+//  immutable permission ID matching, background Claude transcript parsing,
+//  and stale-session expiry for hook-only (non-PID) agents.
 //
 
 import Combine
@@ -63,13 +65,18 @@ actor SessionStore {
                 publish()
             }
         case .sessionEnded(let sid):
+            HookSocketServer.shared.cancelPendingPermissions(sessionId: sid)
             if sessions.removeValue(forKey: sid) != nil { publish() }
         case .refreshPreview(let sid):
-            guard var s = sessions[sid], s.provider == .claude else { return }
-            let parsed = ConversationParser.parse(sessionId: s.sessionId, cwd: s.cwd)
-            if parsed.lastMessage != nil || parsed.summary != nil || !parsed.recentTurns.isEmpty {
-                s.conversationInfo = parsed
-                sessions[sid] = s
+            guard let s = sessions[sid], s.provider == .claude else { return }
+            let cwd = s.cwd
+            let parsed = await Task.detached(priority: .utility) {
+                ConversationParser.parse(sessionId: sid, cwd: cwd)
+            }.value
+            if var updated = sessions[sid],
+               parsed.lastMessage != nil || parsed.summary != nil || !parsed.recentTurns.isEmpty {
+                updated.conversationInfo = parsed
+                sessions[sid] = updated
                 publish()
             }
         }
@@ -77,6 +84,7 @@ actor SessionStore {
 
     private func handleHook(_ hook: HookEvent) async {
         if hook.event == "SessionEnd" || hook.status == "ended" {
+            HookSocketServer.shared.cancelPendingPermissions(sessionId: hook.sessionId)
             if sessions.removeValue(forKey: hook.sessionId) != nil { publish() }
             return
         }
@@ -102,7 +110,7 @@ actor SessionStore {
             s.conversationInfo.lastMessageRole = "tool"
             appendTurn(&s, role: .tool, title: ToolKind.displayName(tool), text: summary)
         } else if let msg = hook.message, !msg.isEmpty {
-            let isUser = ["UserPromptSubmit", "PreInvocation", "BeforeAgent", "userPromptSubmitted"].contains(hook.event)
+            let isUser = ["UserPromptSubmit", "beforeSubmitPrompt", "PreInvocation", "BeforeAgent", "userPromptSubmitted", "pre_user_prompt"].contains(hook.event)
             let role: PreviewTurn.Role = isUser ? .user : .assistant
             s.conversationInfo.lastMessage = String(msg.prefix(160))
             s.conversationInfo.lastMessageRole = role.rawValue
@@ -113,9 +121,9 @@ actor SessionStore {
             appendTurn(&s, role: role, title: nil, text: msg)
         }
 
-        if hook.event == "Stop" || hook.status == "waiting_for_input" {
+        if hook.event == "Stop" {
             HookSocketServer.shared.cancelPendingPermissions(sessionId: hook.sessionId)
-            if prevPhase.isWorking {
+            if prevPhase.isWorking && hook.status == "waiting_for_input" {
                 s.completionNotificationAt = Date()
                 completionSubject.send(SessionCompletionNotification(session: s))
             }
@@ -127,14 +135,20 @@ actor SessionStore {
         publish()
 
         if provider == .claude, (hook.event == "Stop" || hook.event == "UserPromptSubmit" || isNew) {
-            let parsed = ConversationParser.parse(sessionId: hook.sessionId, cwd: hook.cwd)
-            if var updated = sessions[hook.sessionId],
-               parsed.lastMessage != nil || parsed.summary != nil || !parsed.recentTurns.isEmpty {
-                updated.conversationInfo = parsed
-                sessions[hook.sessionId] = updated
-                publish()
+            let sid = hook.sessionId, cwd = hook.cwd
+            Task.detached(priority: .utility) { [weak self] in
+                let parsed = ConversationParser.parse(sessionId: sid, cwd: cwd)
+                guard parsed.lastMessage != nil || parsed.summary != nil || !parsed.recentTurns.isEmpty else { return }
+                await self?.applyParsedPreview(sessionId: sid, info: parsed)
             }
         }
+    }
+
+    private func applyParsedPreview(sessionId: String, info: ConversationInfo) {
+        guard var updated = sessions[sessionId] else { return }
+        updated.conversationInfo = info
+        sessions[sessionId] = updated
+        publish()
     }
 
     private func appendTurn(_ session: inout SessionState, role: PreviewTurn.Role, title: String?, text: String) {
@@ -154,11 +168,18 @@ actor SessionStore {
     private func pruneDeadSessions() {
         let now = Date()
         var changed = false
-        for (id, session) in sessions {
+        for (id, var session) in sessions {
             if let pid = session.pid, kill(pid_t(pid), 0) != 0 && errno == ESRCH {
+                HookSocketServer.shared.cancelPendingPermissions(sessionId: id)
                 sessions.removeValue(forKey: id)
                 changed = true
-            } else if session.phase.isInactive, now.timeIntervalSince(session.lastActivity) > 3600 * 4 {
+            } else if session.pid == nil && session.phase.isWorking && now.timeIntervalSince(session.lastActivity) > 1200 {
+                // Non-PID hook session with no events for 20 min (missed Stop): downgrade safely to idle
+                session.phase = .idle
+                sessions[id] = session
+                changed = true
+            } else if session.phase.isInactive && now.timeIntervalSince(session.lastActivity) > 3600 * 4 {
+                HookSocketServer.shared.cancelPendingPermissions(sessionId: id)
                 sessions.removeValue(forKey: id)
                 changed = true
             }

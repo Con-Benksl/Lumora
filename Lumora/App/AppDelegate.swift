@@ -9,9 +9,14 @@ import SwiftUI
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowManager: WindowManager?
     private var screenObserver: ScreenObserver?
+    private var screenSelectionObserver: NSObjectProtocol?
 
     static var shared: AppDelegate?
     var windowController: NotchWindowController? { windowManager?.windowController }
+
+    private static var isRunningUnitTests: Bool {
+        Foundation.ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
 
     override init() {
         super.init()
@@ -19,6 +24,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !Self.isRunningUnitTests else { return }
         guard ensureSingleInstance() else {
             NSApplication.shared.terminate(nil)
             return
@@ -33,8 +39,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         windowManager = WindowManager()
         _ = windowManager?.setupNotchWindow()
 
-        screenObserver = ScreenObserver { [weak self] in
-            self?.handleScreenChange()
+        screenObserver = ScreenObserver { [weak self] in self?.handleScreenChange() }
+        screenSelectionObserver = NotificationCenter.default.addObserver(
+            forName: .lumoraScreenSelectionDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleScreenChange() }
         }
     }
 
@@ -44,6 +53,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let token = screenSelectionObserver { NotificationCenter.default.removeObserver(token) }
+        screenSelectionObserver = nil
         screenObserver = nil
     }
 

@@ -2,9 +2,8 @@
 //  CodexSessionWatcher.swift
 //  Lumora
 //
-//  Zero-hook, incremental byte-offset tailer for Codex Desktop & CLI sessions
-//  (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl). Works immediately without
-//  requiring manual per-hook trust approval in Codex Desktop.
+//  Zero-hook, newline-safe incremental byte-offset tailer for Codex Desktop & CLI
+//  sessions (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl).
 //
 
 import Foundation
@@ -13,11 +12,11 @@ nonisolated final class CodexSessionWatcher: @unchecked Sendable {
     static let shared = CodexSessionWatcher()
 
     private struct TrackedFile {
+        let url: URL
         var sessionId: String
         var cwd: String
         var offset: UInt64
         var lastModified: Date
-        var hasUserPrompt: Bool
         var lastPhase: String
     }
 
@@ -56,46 +55,43 @@ nonisolated final class CodexSessionWatcher: @unchecked Sendable {
         guard fm.fileExists(atPath: sessionsRoot.path) else { return }
 
         let now = Date()
-        let cutoff = now.addingTimeInterval(-900) // Active within last 15 minutes
-        let dirs = recentDateDirectories(under: sessionsRoot, now: now)
+        let cutoff = now.addingTimeInterval(-900)
+        var candidateURLs: [String: URL] = [:]
 
-        for dir in dirs {
+        // Always keep polling already-tracked files even across midnight/multi-day sessions
+        for (path, file) in tracked { candidateURLs[path] = file.url }
+
+        for dir in recentDateDirectories(under: sessionsRoot, now: now) {
             guard let items = try? fm.contentsOfDirectory(
-                at: dir,
-                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
-                options: [.skipsHiddenFiles]
+                at: dir, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey], options: [.skipsHiddenFiles]
             ) else { continue }
-
             for url in items where url.pathExtension == "jsonl" && url.lastPathComponent.hasPrefix("rollout-") {
-                guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
-                      let mtime = vals.contentModificationDate, mtime >= cutoff,
-                      let sizeInt = vals.fileSize, sizeInt > 0 else { continue }
-                let size = UInt64(sizeInt)
-                let key = url.path
-
-                if let existing = tracked[key], existing.offset == size {
-                    continue
-                }
-                consumeDelta(url: url, key: key, fileSize: size, mtime: mtime)
+                candidateURLs[url.path] = url
             }
         }
 
-        // Drop stale entries from memory after 1 hour of inactivity
+        for (key, url) in candidateURLs {
+            guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+                  let mtime = vals.contentModificationDate,
+                  let sizeInt = vals.fileSize, sizeInt > 0 else { continue }
+            if tracked[key] == nil && mtime < cutoff { continue }
+            let size = UInt64(sizeInt)
+            if let existing = tracked[key], existing.offset == size { continue }
+            consumeDelta(url: url, key: key, fileSize: size, mtime: mtime)
+        }
+
         let staleCutoff = now.addingTimeInterval(-3600)
         tracked = tracked.filter { $0.value.lastModified >= staleCutoff }
     }
 
     private func recentDateDirectories(under root: URL, now: Date) -> [URL] {
         let cal = Calendar.current
-        let dates = [now, cal.date(byAdding: .day, value: -1, to: now)].compactMap { $0 }
         let fm = FileManager.default
-        return dates.compactMap { date -> URL? in
+        return (0..<3).compactMap { offset -> URL? in
+            guard let date = cal.date(byAdding: .day, value: -offset, to: now) else { return nil }
             let c = cal.dateComponents([.year, .month, .day], from: date)
             guard let y = c.year, let m = c.month, let d = c.day else { return nil }
-            let url = root
-                .appendingPathComponent(String(format: "%04d", y))
-                .appendingPathComponent(String(format: "%02d", m))
-                .appendingPathComponent(String(format: "%02d", d))
+            let url = root.appendingPathComponent(String(format: "%04d/%02d/%02d", y, m, d))
             return fm.fileExists(atPath: url.path) ? url : nil
         }
     }
@@ -105,29 +101,33 @@ nonisolated final class CodexSessionWatcher: @unchecked Sendable {
         defer { try? handle.close() }
 
         var state = tracked[key] ?? TrackedFile(
-            sessionId: fallbackSessionId(from: url),
+            url: url,
+            sessionId: url.deletingPathExtension().lastPathComponent,
             cwd: NSHomeDirectory(),
             offset: 0,
             lastModified: mtime,
-            hasUserPrompt: false,
             lastPhase: "idle"
         )
 
         let isInitialCatchup = state.offset == 0
         if state.offset > fileSize { state.offset = 0 }
         do { try handle.seek(toOffset: state.offset) } catch { return }
-        guard let data = try? handle.readToEnd(), !data.isEmpty else { return }
-        state.offset += UInt64(data.count)
+        guard let rawData = try? handle.readToEnd(), !rawData.isEmpty else { return }
+
+        // Only advance byte offset through the LAST complete newline so partial lines are never dropped.
+        let newline = UInt8(ascii: "\n")
+        guard let lastNewline = rawData.lastIndex(of: newline) else { return }
+        let completeLength = lastNewline + 1
+        let completeSlice = rawData.prefix(completeLength)
+        state.offset += UInt64(completeLength)
         state.lastModified = mtime
 
-        guard let text = String(data: data, encoding: .utf8) else {
+        guard let text = String(data: completeSlice, encoding: .utf8) else {
             tracked[key] = state
             return
         }
 
-        var promptEvent: HookEvent?
-        var latestEvent: HookEvent?
-
+        var emitted: [HookEvent] = []
         for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
             guard let lineData = line.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
@@ -137,76 +137,59 @@ nonisolated final class CodexSessionWatcher: @unchecked Sendable {
 
             switch type {
             case "session_meta":
-                if let sid = (payload["session_id"] as? String) ?? (payload["id"] as? String), !sid.isEmpty {
-                    state.sessionId = sid
-                }
-                if let cwd = payload["cwd"] as? String, !cwd.isEmpty {
-                    state.cwd = cwd
-                }
+                if let sid = (payload["session_id"] as? String) ?? (payload["id"] as? String), !sid.isEmpty { state.sessionId = sid }
+                if let cwd = payload["cwd"] as? String, !cwd.isEmpty { state.cwd = cwd }
 
             case "event_msg":
-                switch pType {
-                case "task_started":
+                if pType == "task_started" {
                     state.lastPhase = "processing"
-                    latestEvent = makeEvent(state, event: "PreToolUse", status: "processing", tool: nil, message: nil)
-                case "task_complete", "turn_aborted":
-                    state.lastPhase = "waiting_for_input"
-                    latestEvent = makeEvent(state, event: "Stop", status: "waiting_for_input", tool: nil, message: nil)
-                default:
-                    break
+                    emitted.append(makeEvent(state, event: "PreToolUse", status: "processing", tool: nil, message: nil))
+                } else if pType == "task_complete" || pType == "turn_aborted" {
+                    let finalStatus = (pType == "turn_aborted") ? "idle" : "waiting_for_input"
+                    state.lastPhase = finalStatus
+                    emitted.append(makeEvent(state, event: "Stop", status: finalStatus, tool: nil, message: nil))
                 }
 
             case "response_item":
-                if pType == "message", let role = payload["role"] as? String {
-                    let msgText = extractMessageText(from: payload["content"])
-                    if role == "user", let msgText, !isSystemInstruction(msgText) {
-                        state.hasUserPrompt = true
+                if pType == "message", let role = payload["role"] as? String, let msgText = extractMessageText(from: payload["content"]) {
+                    if role == "user", !isSystemInstruction(msgText) {
                         state.lastPhase = "processing"
-                        let ev = makeEvent(state, event: "UserPromptSubmit", status: "processing", tool: nil, message: msgText)
-                        if promptEvent == nil { promptEvent = ev }
-                        latestEvent = ev
-                    } else if role == "assistant", let msgText, !msgText.isEmpty {
-                        latestEvent = makeEvent(state, event: "PostToolUse", status: state.lastPhase, tool: nil, message: msgText)
+                        emitted.append(makeEvent(state, event: "UserPromptSubmit", status: "processing", tool: nil, message: msgText))
+                    } else if role == "assistant" {
+                        emitted.append(makeEvent(state, event: "PostToolUse", status: state.lastPhase, tool: nil, message: msgText))
                     }
                 } else if pType == "custom_tool_call" || pType == "function_call" {
                     let tool = (payload["name"] as? String) ?? "Tool"
                     state.lastPhase = "running_tool"
-                    latestEvent = makeEvent(state, event: "PreToolUse", status: "running_tool", tool: tool, message: "Running \(tool)")
+                    emitted.append(makeEvent(state, event: "PreToolUse", status: "running_tool", tool: tool, message: "Running \(tool)"))
                 }
-
             default:
                 break
             }
         }
 
         tracked[key] = state
-        if let promptEvent {
-            // If catching up on an already-finished session, seed the prompt with idle status
-            // so the subsequent Stop event doesn't trigger a stale completion chime.
-            let seed = (isInitialCatchup && state.lastPhase == "waiting_for_input")
-                ? makeEvent(state, event: "UserPromptSubmit", status: "idle", tool: nil, message: promptEvent.message)
-                : promptEvent
-            onEvent?(.hook(seed))
-        }
-        if let latestEvent, latestEvent.event != "UserPromptSubmit" || promptEvent == nil {
-            onEvent?(.hook(latestEvent))
+        guard !emitted.isEmpty else { return }
+
+        if isInitialCatchup {
+            // Avoid replaying an entire old transcript or ringing a stale completion chime on startup
+            if let firstPrompt = emitted.first(where: { $0.event == "UserPromptSubmit" }) {
+                onEvent?(.hook(makeEvent(state, event: "UserPromptSubmit", status: "idle", tool: nil, message: firstPrompt.message)))
+            }
+            if let last = emitted.last {
+                onEvent?(.hook(last))
+            }
+        } else {
+            // Emit ordered events (coalesce consecutive identical processing pings)
+            for ev in emitted { onEvent?(.hook(ev)) }
         }
     }
 
     private func makeEvent(_ state: TrackedFile, event: String, status: String, tool: String?, message: String?) -> HookEvent {
         HookEvent(
-            provider: "codex",
-            sessionId: "codex:\(state.sessionId)",
-            cwd: state.cwd,
-            event: event,
-            status: status,
-            pid: nil,
-            tty: nil,
-            tool: tool,
-            toolInput: nil,
-            toolUseId: nil,
-            notificationType: nil,
-            message: message
+            provider: "codex", sessionId: "codex:\(state.sessionId)", cwd: state.cwd,
+            event: event, status: status, pid: nil, tty: nil, tool: tool,
+            toolInput: nil, toolUseId: nil, notificationType: nil, message: message
         )
     }
 
@@ -222,14 +205,8 @@ nonisolated final class CodexSessionWatcher: @unchecked Sendable {
     }
 
     private func isSystemInstruction(_ text: String) -> Bool {
-        text.hasPrefix("# AGENTS.md")
-            || text.hasPrefix("<INSTRUCTIONS>")
-            || text.hasPrefix("<environment_context>")
-            || text.hasPrefix("<permissions")
+        text.hasPrefix("# AGENTS.md") || text.hasPrefix("<INSTRUCTIONS>")
+            || text.hasPrefix("<environment_context>") || text.hasPrefix("<permissions")
             || text.hasPrefix("<turn_aborted>")
-    }
-
-    private func fallbackSessionId(from url: URL) -> String {
-        url.deletingPathExtension().lastPathComponent
     }
 }

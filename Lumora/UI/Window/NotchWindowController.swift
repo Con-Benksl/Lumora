@@ -61,7 +61,8 @@ class NotchWindowController: NSWindowController {
             .sink { [weak notchWindow, weak viewModel] status in
                 switch status {
                 case .opened:
-                    if viewModel?.openReason != .notification {
+                    // Only steal keyboard focus on explicit click or keyboard trigger (never on hover/boot/notification)
+                    if let reason = viewModel?.openReason, reason == .click || reason == .keyboard {
                         NSApp.activate(ignoringOtherApps: false)
                         notchWindow?.makeKey()
                     }

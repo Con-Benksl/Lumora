@@ -281,15 +281,16 @@ private struct AppearanceSettingsTab: View {
 
 private struct AgentsSettingsTab: View {
     @ObservedObject private var l10n = LocalizationManager.shared
-    @State private var refreshToken = UUID()
+    @State private var installedApps: Set<SessionProvider> = []
+    @State private var activeHooks: Set<SessionProvider> = []
 
     private var sortedProviders: [SessionProvider] {
-        SessionProvider.allCases.sorted { (AgentPathsResolver.isInstalled($0) ? 0 : 1) < (AgentPathsResolver.isInstalled($1) ? 0 : 1) }
+        SessionProvider.allCases.sorted { (installedApps.contains($0) ? 0 : 1) < (installedApps.contains($1) ? 0 : 1) }
     }
 
     var body: some View {
-        let connected = SessionProvider.allCases.filter { AgentHookManager.isInstalled(for: $0) }.count
-        let detected = SessionProvider.allCases.filter { AgentPathsResolver.isInstalled($0) }.count
+        let connected = activeHooks.count
+        let detected = installedApps.count
 
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 10) {
@@ -304,14 +305,25 @@ private struct AgentsSettingsTab: View {
 
                 ForEach(sortedProviders, id: \.self) { agentRow($0) }
             }
-            .id(refreshToken)
+        }
+        .onAppear { refreshStatusesAsync() }
+    }
+
+    private func refreshStatusesAsync() {
+        Task.detached(priority: .userInitiated) {
+            let apps = Set(SessionProvider.allCases.filter { AgentPathsResolver.isInstalled($0) })
+            let hooks = Set(SessionProvider.allCases.filter { AgentHookManager.isInstalled(for: $0) })
+            await MainActor.run {
+                installedApps = apps
+                activeHooks = hooks
+            }
         }
     }
 
     private func agentRow(_ provider: SessionProvider) -> some View {
         let tint = ObsidianTheme.providerTint(provider)
-        let appInstalled = AgentPathsResolver.isInstalled(provider)
-        let hookInstalled = AgentHookManager.isInstalled(for: provider)
+        let appInstalled = installedApps.contains(provider)
+        let hookInstalled = activeHooks.contains(provider)
         let badgeColor: Color = hookInstalled ? ObsidianTheme.emerald : (appInstalled ? ObsidianTheme.sky : .white)
 
         return HStack(spacing: 12) {
@@ -335,8 +347,11 @@ private struct AgentsSettingsTab: View {
                 get: { AppSettings.isHooksEnabled(for: provider) },
                 set: { on in
                     AppSettings.setHooksEnabled(on, for: provider)
-                    on ? AgentHookManager.installIfNeeded(for: provider) : AgentHookManager.uninstall(for: provider)
-                    refreshToken = UUID()
+                    Task.detached(priority: .userInitiated) {
+                        if on { _ = AgentHookManager.installIfNeeded(for: provider) }
+                        else { AgentHookManager.uninstall(for: provider) }
+                        await MainActor.run { refreshStatusesAsync() }
+                    }
                 }
             ))
             .labelsHidden().toggleStyle(.switch).controlSize(.small)

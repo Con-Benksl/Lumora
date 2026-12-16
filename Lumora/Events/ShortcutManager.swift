@@ -22,7 +22,10 @@ final class ShortcutManager {
     private init() {
         installCarbonEventHandler()
         ShortcutStore.shared.$bindings
-            .sink { [weak self] _ in self?.registerGlobalHotkey() }
+            .sink { [weak self] newBindings in
+                let combo = (newBindings[.toggleNotch] ?? ShortcutAction.toggleNotch.defaultCombinations).first
+                self?.registerGlobalHotkey(combo: combo)
+            }
             .store(in: &cancellables)
     }
 
@@ -60,10 +63,10 @@ final class ShortcutManager {
         )
     }
 
-    func registerGlobalHotkey() {
+    func registerGlobalHotkey(combo: KeyCombination? = nil) {
         for ref in hotKeyRefs { UnregisterEventHotKey(ref) }
         hotKeyRefs.removeAll()
-        guard let combo = toggleNotchCombo else { return }
+        guard let combo = combo ?? toggleNotchCombo else { return }
 
         hotKeyIDCounter += 1
         let hotKeyID = EventHotKeyID(signature: 0x4E4F4F4B, id: hotKeyIDCounter)

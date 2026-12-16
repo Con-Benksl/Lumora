@@ -58,6 +58,7 @@ final class ScreenSelector: ObservableObject {
         savedIdentifier = ScreenIdentifier(screen: screen)
         selectedScreen = screen
         save()
+        NotificationCenter.default.post(name: .lumoraScreenSelectionDidChange, object: nil)
     }
 
     func selectAutomatic() {
@@ -65,6 +66,7 @@ final class ScreenSelector: ObservableObject {
         savedIdentifier = nil
         selectedScreen = resolve()
         save()
+        NotificationCenter.default.post(name: .lumoraScreenSelectionDidChange, object: nil)
     }
 
     private func resolve() -> NSScreen? {
@@ -81,4 +83,8 @@ final class ScreenSelector: ObservableObject {
             UserDefaults.standard.removeObject(forKey: idKey)
         }
     }
+}
+
+extension Notification.Name {
+    static let lumoraScreenSelectionDidChange = Notification.Name("com.conbenksl.lumora.screenSelectionDidChange")
 }

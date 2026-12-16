@@ -39,13 +39,16 @@ class NotchPanel: NSPanel {
     }
 
     private func repostMouseEvent(_ event: NSEvent, at screenLocation: NSPoint) {
-        guard let screen = NSScreen.main else { return }
-        let cgPoint = CGPoint(x: screenLocation.x, y: screen.frame.height - screenLocation.y)
+        // CGEvent coordinates use the primary display's (screens[0]) top-left origin across all monitors.
+        guard let primary = NSScreen.screens.first ?? NSScreen.main else { return }
+        let cgPoint = CGPoint(x: screenLocation.x, y: primary.frame.height - screenLocation.y)
         let mapping: [NSEvent.EventType: (CGEventType, CGMouseButton)] = [
             .leftMouseDown: (.leftMouseDown, .left), .leftMouseUp: (.leftMouseUp, .left),
             .rightMouseDown: (.rightMouseDown, .right), .rightMouseUp: (.rightMouseUp, .right),
         ]
-        guard let (type, btn) = mapping[event.type] else { return }
-        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: cgPoint, mouseButton: btn)?.post(tap: .cghidEventTap)
+        guard let (type, btn) = mapping[event.type],
+              let cgEvent = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: cgPoint, mouseButton: btn) else { return }
+        cgEvent.setIntegerValueField(.mouseEventClickState, value: Int64(event.clickCount))
+        cgEvent.post(tap: .cghidEventTap)
     }
 }

@@ -1,87 +1,24 @@
 # Lumora
 
-<p align="center">
-  <img src="../Lumora/Assets.xcassets/AppIcon.appiconset/icon_1024x1024.png" alt="Lumora 应用图标" width="112" />
-</p>
+[English README](../README.md)
 
-<p align="center">
-  <strong>把 MacBook 刘海变成 agent、音乐和系统状态的桌面工作层。</strong>
-</p>
+专为 MacBook 刘海打造的极致轻量纯 Swift 灵动岛应用——融合黑曜石纯黑机身与 Gemini 液态彩虹脉冲光晕，集 **10 款 AI 编程 Agent 实时监控**、音乐播放控制与 **3 套可切换硬件监控看板**于一体。
 
-<p align="center">
-  <a href="../README.md">English</a>
-</p>
+## 核心特性
 
-Lumora 会把 MacBook notch 变成一个轻量的桌面控制层。主页集中展示 Mac 性能、音乐播放和 AI coding agent 会话，让这些状态保持可见，但不额外占用一个聊天窗口或播放器窗口。
+- **10 款 AI 编程 Agent 接入**：支持 **Antigravity、Claude Code（支持岛内直接审批 Allow/Deny）、Codex（桌面端与 CLI 双通道监听）、Cursor、GitHub Copilot、Pi Agent、OpenCode、Gemini CLI、Windsurf Cascade、Factory Droid**；收起态自动以液态脉冲光晕提示运行状态。
+- **3 套灵动岛风格一键切换**：**星云脉冲（Gemini Plasma）**、**棱镜光带（Prism Ribbon 紧凑双栏）**、**纯粹黑曜（Pure OLED）**；收起态严格贴合 MacBook 物理刘海，绝不遮挡菜单栏图标。
+- **3 套硬件监控看板**：点击展开态右上角 `CPU · 电量` 胶囊即可切入 **极简流光总览 / 分段深潜（含 Top 3 进程、内存分层、电池功耗/温度/健康度/循环次数、实时网速）/ 双环极客仪表**，仅在打开看板时后台低耗采样。
+- **音乐播放控制**：支持实时封面、来源应用角标、彩虹进度条点击拖拽、快捷控制（`Space`、`⌃⌘←/→`、`⌃O`）。
+- **实时中英双语**：支持跟随系统 / 简体中文 / English 无需重启即时切换。
+- **极致精简稳定**：100% 纯 Swift 零外部依赖、零编译警告、纯 GPU 合成动画与非阻塞异步本地 Socket 服务。
 
-Lumora（灵屿）是一款本地开发的 macOS 刘海应用，提供中文界面、交互优化和菜单栏避让功能。
+## 安装与运行
 
-## 主要能力
+- 支持 macOS 15.6 及以上版本。
+- 前往 [GitHub Releases](https://github.com/Con-Benksl/Lumora/releases) 下载 `Lumora-3.0.0.dmg`，打开后将 `Lumora.app` 拖入 `应用程序` 文件夹。
+- 由于发行包采用本地临时签名（ad-hoc），首次打开请右键 `Lumora.app` → 选择「打开」确认即可。
 
-| 模块 | 功能 |
-| --- | --- |
-| Agent 会话 | 通过本地 hook 监控 Claude Code、Codex、OpenCode、Cursor。 |
-| 会话详情 | 展示 prompt、thinking、工具调用、工具结果、审批、问题、完成状态和 token 用量。 |
-| 音乐 | 展示封面、来源 App、歌曲信息、进度、播放暂停、上一首/下一首和打开来源 App。 |
-| 系统状态 | 展示 CPU、内存、电池、网络概览，并提供可配置的性能详情页。 |
-| 设置 | 支持屏幕选择、提示音、agent hooks、快捷键、glow、开机启动和辅助功能入口。 |
-| 外观 | 支持 Music 动态配色、macOS 26+ Glass、纯黑 Black 三种 notch 样式。 |
+## 开源协议
 
-## Agent 支持
-
-Lumora 会把不同 agent 的本地事件整理成统一的会话时间线。
-
-- Claude Code：hook、transcript 解析、状态追踪、中断检测、权限处理、tmux 终端聚焦。
-- Codex：hook、transcript 解析、terminal approval 状态、compacting/subagent 事件、完成会话保留。
-- OpenCode：事件流接入、实时工具占位、用户输入状态、subagent 追踪、idle/完成状态转换。
-- Cursor：会话生命周期、processing/compacting 状态、thought/response 更新、工具调用和会话清理。
-
-## 外观样式
-
-设置页可以切换三种 notch 样式：
-
-- `Music`：播放音乐时使用封面提取的动态颜色。
-- `Glass`：在 macOS 26+ 且系统支持时使用 Liquid Glass。
-- `Black`：保持展开面板为干净的纯黑样式。
-
-收起状态的小 notch 保持低干扰外观；玻璃效果只作用于展开面板。
-
-## 安装
-
-从 [GitHub Releases](https://github.com/Con-Benksl/Lumora/releases/latest) 下载最新的 `Lumora-1.0.0.dmg`，打开磁盘映像，然后把 `Lumora.app` 拖入 `Applications`。
-
-下载版使用 ad-hoc 签名，尚未经过 Apple 公证。首次打开时按住 Control 并点按 `Lumora.app`，选择**打开**并确认。如果 macOS 仍然拦截，可在 `系统设置` -> `隐私与安全性` 中选择**仍要打开**。辅助功能和系统音频权限只会在使用相应功能时请求。
-
-## 环境要求
-
-- macOS 15.6 或更高版本。
-- Glass 外观需要 macOS 26 或更高版本。
-- 菜单栏图标自动避让需要 macOS 27 或更高版本。
-- 需要安装 Claude Code、Codex、OpenCode 或 Cursor，才能启用对应 agent 集成。
-- 菜单栏避让检测、全局快捷键和窗口聚焦需要辅助功能权限。
-
-## 从源码构建
-
-```bash
-xcodebuild -project Lumora.xcodeproj -scheme Lumora -configuration Debug build
-```
-
-```bash
-xcodebuild test -project Lumora.xcodeproj -scheme Lumora -configuration Debug -derivedDataPath build/TestDerivedData -destination 'platform=macOS'
-```
-
-测试说明见 [docs/testing.md](../docs/testing.md)。Lumora 的版本说明见 [LUMORA_RELEASE_NOTES.md](../LUMORA_RELEASE_NOTES.md)。
-
-## 项目结构
-
-- `Lumora/Core`：设置、几何计算、快捷键、活动优先级和视图状态。
-- `Lumora/Services/Hooks`：agent hook 安装和本地 Unix socket 事件接入。
-- `Lumora/Services/Session`：transcript 解析、状态监听和会话监控。
-- `Lumora/Services/State`：中心化会话状态和工具事件处理。
-- `Lumora/Services/Music`：音乐状态、播放控制和封面颜色提取。
-- `Lumora/Services/System`：性能采样。
-- `Lumora/UI`：notch 外壳、会话列表、聊天详情、音乐、性能和设置界面。
-
-## 致谢
-
-Lumora 按 GPL-3.0 发行。许可证和第三方声明见 [LICENSE](../LICENSE) 与 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。
+基于 GPL-3.0 协议开源，详见 [LICENSE](../LICENSE) 与 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。

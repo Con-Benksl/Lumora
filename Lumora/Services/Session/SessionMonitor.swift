@@ -33,12 +33,11 @@ final class SessionMonitor: ObservableObject {
 
     func startMonitoring() {
         Task { await SessionStore.shared.startPeriodicLivenessCheck() }
-        HookSocketServer.shared.start { event in
+        let dispatch: @Sendable (SessionEvent) -> Void = { event in
             Task { await SessionStore.shared.process(event) }
         }
-        CodexSessionWatcher.shared.start { event in
-            Task { await SessionStore.shared.process(event) }
-        }
+        HookSocketServer.shared.start(onEvent: dispatch)
+        CodexSessionWatcher.shared.start(onEvent: dispatch)
     }
 
     func stopMonitoring() {
@@ -47,21 +46,19 @@ final class SessionMonitor: ObservableObject {
         Task { await SessionStore.shared.stopPeriodicLivenessCheck() }
     }
 
-    func approvePermission(sessionId: String) {
-        Task {
-            guard let session = await SessionStore.shared.session(for: sessionId),
-                  let permission = session.activePermission else { return }
-            HookSocketServer.shared.respondToPermission(toolUseId: permission.toolUseId, decision: "allow")
-            await SessionStore.shared.process(.permissionApproved(sessionId: sessionId, toolUseId: permission.toolUseId))
+    /// Approves ONLY the exact immutable permission request ID displayed to the user,
+    /// committing state transition only after the socket response actually succeeds.
+    func approvePermission(sessionId: String, toolUseId: String) {
+        HookSocketServer.shared.respondToPermission(toolUseId: toolUseId, decision: "allow") { sent in
+            guard sent else { return }
+            Task { await SessionStore.shared.process(.permissionApproved(sessionId: sessionId, toolUseId: toolUseId)) }
         }
     }
 
-    func denyPermission(sessionId: String, reason: String? = nil) {
-        Task {
-            guard let session = await SessionStore.shared.session(for: sessionId),
-                  let permission = session.activePermission else { return }
-            HookSocketServer.shared.respondToPermission(toolUseId: permission.toolUseId, decision: "deny", reason: reason)
-            await SessionStore.shared.process(.permissionDenied(sessionId: sessionId, toolUseId: permission.toolUseId, reason: reason))
+    func denyPermission(sessionId: String, toolUseId: String, reason: String? = nil) {
+        HookSocketServer.shared.respondToPermission(toolUseId: toolUseId, decision: "deny", reason: reason) { sent in
+            guard sent else { return }
+            Task { await SessionStore.shared.process(.permissionDenied(sessionId: sessionId, toolUseId: toolUseId, reason: reason)) }
         }
     }
 

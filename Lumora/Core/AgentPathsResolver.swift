@@ -1,6 +1,6 @@
 import Foundation
 
-struct AgentPathsResolver {
+nonisolated struct AgentPathsResolver {
 
     static func directory(for provider: SessionProvider) -> URL {
         switch provider {

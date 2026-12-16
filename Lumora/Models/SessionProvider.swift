@@ -7,7 +7,7 @@
 
 import Foundation
 
-enum SessionProvider: String, Codable, Equatable, Sendable, CaseIterable {
+nonisolated enum SessionProvider: String, Codable, Equatable, Sendable, CaseIterable {
     case antigravity
     case claude
     case codex

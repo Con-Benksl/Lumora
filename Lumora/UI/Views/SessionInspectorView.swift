@@ -69,14 +69,15 @@ struct SessionInspectorView: View {
                     .background(.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
             if session.phase.isWaitingForApproval {
+                let requestId = permission.toolUseId
                 HStack(spacing: 8) {
-                    Button { sessionMonitor.denyPermission(sessionId: session.sessionId) } label: {
+                    Button { sessionMonitor.denyPermission(sessionId: session.sessionId, toolUseId: requestId) } label: {
                         Text(l10n.t("拒绝", "Deny")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(ObsidianTheme.coral)
                             .frame(maxWidth: .infinity).padding(.vertical, 6)
                             .background(ObsidianTheme.coral.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(ObsidianTheme.coral.opacity(0.35), lineWidth: 0.6))
                     }.buttonStyle(TactileScaleButtonStyle())
-                    Button { sessionMonitor.approvePermission(sessionId: session.sessionId) } label: {
+                    Button { sessionMonitor.approvePermission(sessionId: session.sessionId, toolUseId: requestId) } label: {
                         Text(l10n.t("允许", "Allow")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.black.opacity(0.9))
                             .frame(maxWidth: .infinity).padding(.vertical, 6)
                             .background(ObsidianTheme.emerald, in: RoundedRectangle(cornerRadius: 9, style: .continuous))

@@ -62,6 +62,9 @@ struct NotchView: View {
                 syncLayoutFlags()
                 if !viewModel.hasPhysicalNotch { isVisible = true }
             }
+            .onDisappear {
+                performanceMonitor.stop()
+            }
             .task(id: shouldShowPanel) {
                 if shouldShowPanel { isVisible = true }
                 else {
@@ -241,11 +244,15 @@ struct NotchView: View {
     }
 
     private func syncLayoutFlags() {
-        viewModel.homeSessionCount = sessionMonitor.instances.count
-        viewModel.homeShowsMusic = musicManager.isVisible
-        viewModel.homeShowsTelemetry = telemetryEnabled
-        viewModel.isCompactRibbonStyle = (appearanceStyle == .prismRibbon)
-        viewModel.telemetryStyle = TelemetryDashboardStyle.resolve(telemetryStyleRaw)
+        let count = sessionMonitor.instances.count
+        let showsMusic = musicManager.isVisible
+        let compact = (appearanceStyle == .prismRibbon)
+        let tStyle = TelemetryDashboardStyle.resolve(telemetryStyleRaw)
+        if viewModel.homeSessionCount != count { viewModel.homeSessionCount = count }
+        if viewModel.homeShowsMusic != showsMusic { viewModel.homeShowsMusic = showsMusic }
+        if viewModel.homeShowsTelemetry != telemetryEnabled { viewModel.homeShowsTelemetry = telemetryEnabled }
+        if viewModel.isCompactRibbonStyle != compact { viewModel.isCompactRibbonStyle = compact }
+        if viewModel.telemetryStyle != tStyle { viewModel.telemetryStyle = tStyle }
     }
 
     private func handlePendingChange(_ sessions: [SessionState]) {
@@ -263,7 +270,6 @@ struct NotchView: View {
         let newly = current.subtracting(previousWaitingIds)
         for s in waiting where newly.contains(s.stableId) { waitingTimestamps[s.stableId] = now }
         waitingTimestamps = waitingTimestamps.filter { current.contains($0.key) && now.timeIntervalSince($0.value) < 30 }
-        if !newly.isEmpty { notifyCompletion(pids: waiting.filter { newly.contains($0.stableId) }.map(\.pid)) }
         previousWaitingIds = current
     }
 

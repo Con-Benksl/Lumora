@@ -2,8 +2,9 @@
 //  NowPlayingController.swift
 //  Lumora
 //
-//  Real-time macOS Now Playing controller via Apple-signed /usr/bin/perl
-//  mediaremote-adapter.pl (works reliably on macOS 15.4+ through macOS 27).
+//  Resilient macOS Now Playing controller via Apple-signed /usr/bin/perl
+//  mediaremote-adapter.pl with bounded backoff restart, process-identity checks,
+//  one-shot command timeout, and clean track-switch state reset.
 //
 
 import AppKit
@@ -22,27 +23,25 @@ final class NowPlayingController: MediaControllerProtocol {
     private var adapterScriptURL: URL?
     private var frameworkURL: URL?
     private var isShuttingDown = false
+    private var restartAttempt = 0
+    private var terminateObserver: NSObjectProtocol?
 
     var playbackStatePublisher: AnyPublisher<PlaybackState, Never> {
         subject.removeDuplicates().eraseToAnyPublisher()
     }
 
     init() {
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.willTerminateNotification,
-            object: nil,
-            queue: .main
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.shutdown() }
         }
-
-        Task { [weak self] in
-            await self?.prepareAndStart()
-        }
+        Task { [weak self] in await self?.prepareAndStart() }
     }
 
-    deinit {
-        streamProcess?.terminate()
+    isolated deinit {
+        if let token = terminateObserver { NotificationCenter.default.removeObserver(token) }
+        stopStream()
     }
 
     func shutdown() {
@@ -60,6 +59,7 @@ final class NowPlayingController: MediaControllerProtocol {
     }
 
     func restartStreaming() {
+        restartAttempt = 0
         stopStream()
         startStream()
         refresh()
@@ -74,13 +74,8 @@ final class NowPlayingController: MediaControllerProtocol {
         sendAdapterCommand(["send", "2"])
     }
 
-    func nextTrack() {
-        sendAdapterCommand(["send", "4"])
-    }
-
-    func previousTrack() {
-        sendAdapterCommand(["send", "5"])
-    }
+    func nextTrack() { sendAdapterCommand(["send", "4"]) }
+    func previousTrack() { sendAdapterCommand(["send", "5"]) }
 
     func seekTo(_ time: TimeInterval) {
         let clamped = max(0, min(time, max(0, subject.value.duration)))
@@ -88,8 +83,7 @@ final class NowPlayingController: MediaControllerProtocol {
         optimistic.currentTime = clamped
         optimistic.lastUpdated = Date()
         subject.send(optimistic)
-        let micros = Int64((clamped * 1_000_000).rounded())
-        sendAdapterCommand(["seek", "\(micros)"])
+        sendAdapterCommand(["seek", "\(Int64((clamped * 1_000_000).rounded()))"])
     }
 
     func openSourceApp() {
@@ -99,13 +93,8 @@ final class NowPlayingController: MediaControllerProtocol {
             NSWorkspace.shared.openApplication(at: url, configuration: config) { _, _ in }
             return
         }
-        NSWorkspace.shared.openApplication(
-            at: URL(fileURLWithPath: "/System/Applications/Music.app"),
-            configuration: config
-        ) { _, _ in }
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/System/Applications/Music.app"), configuration: config) { _, _ in }
     }
-
-    // MARK: - Setup & Stream Lifecycle
 
     private func prepareAndStart() async {
         guard let script = Bundle.main.url(forResource: "mediaremote-adapter", withExtension: "pl"),
@@ -113,16 +102,10 @@ final class NowPlayingController: MediaControllerProtocol {
             logger.error("Missing mediaremote-adapter resources in bundle")
             return
         }
-
-        let extracted = await Task.detached(priority: .userInitiated) {
-            Self.extractFrameworkIfNeeded(from: zipURL)
-        }.value
-
-        guard let framework = extracted else {
+        guard let framework = await Task.detached(priority: .userInitiated, operation: { Self.extractFrameworkIfNeeded(from: zipURL) }).value else {
             logger.error("Failed to prepare MediaRemoteAdapter.framework")
             return
         }
-
         adapterScriptURL = script
         frameworkURL = framework
         startStream()
@@ -136,26 +119,31 @@ final class NowPlayingController: MediaControllerProtocol {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
         proc.arguments = [script.path, fw.path, "stream", "--no-diff", "--debounce=80"]
-
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice
 
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        pipe.fileHandleForReading.readabilityHandler = { [weak self, weak proc] handle in
             let chunk = handle.availableData
             guard !chunk.isEmpty else {
                 handle.readabilityHandler = nil
                 return
             }
-            Task { @MainActor [weak self] in
-                self?.consumeStreamChunk(chunk)
+            Task { @MainActor [weak self, weak proc] in
+                guard let self, let proc, self.streamProcess === proc else { return }
+                self.consumeStreamChunk(chunk)
             }
         }
 
-        proc.terminationHandler = { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, !self.isShuttingDown else { return }
-                try? await Task.sleep(for: .seconds(2))
+        proc.terminationHandler = { [weak self, weak proc] _ in
+            Task { @MainActor [weak self, weak proc] in
+                guard let self, let proc, self.streamProcess === proc else { return }
+                (proc.standardOutput as? Pipe)?.fileHandleForReading.readabilityHandler = nil
+                self.streamProcess = nil
+                guard !self.isShuttingDown, self.restartAttempt < 6 else { return }
+                let delay = min(16.0, pow(2.0, Double(self.restartAttempt)))
+                self.restartAttempt += 1
+                try? await Task.sleep(for: .seconds(delay))
                 if !self.isShuttingDown && self.streamProcess == nil {
                     self.startStream()
                 }
@@ -177,10 +165,11 @@ final class NowPlayingController: MediaControllerProtocol {
             if proc.isRunning { proc.terminate() }
             streamProcess = nil
         }
-        streamBuffer.removeAll(keepingCapacity: true)
+        streamBuffer.removeAll(keepingCapacity: false)
     }
 
     private func consumeStreamChunk(_ chunk: Data) {
+        restartAttempt = 0
         if streamBuffer.count + chunk.count > 4_000_000 { streamBuffer.removeAll(keepingCapacity: false) }
         streamBuffer.append(chunk)
         let newline = UInt8(ascii: "\n")
@@ -196,9 +185,7 @@ final class NowPlayingController: MediaControllerProtocol {
 
     private func applyPayload(_ payload: [String: Any]) {
         if payload.isEmpty {
-            if subject.value.hasDisplayableContent {
-                subject.send(PlaybackState())
-            }
+            if subject.value.hasDisplayableContent { subject.send(PlaybackState()) }
             return
         }
 
@@ -213,36 +200,24 @@ final class NowPlayingController: MediaControllerProtocol {
             return
         }
 
-        let duration = (payload["duration"] as? Double) ?? prev.duration
+        // Only reuse previous timing/source/artwork when metadata belongs to the SAME track
+        let sameTrack = (title == prev.title && artist == prev.artist)
+        let duration = (payload["duration"] as? Double) ?? (sameTrack ? prev.duration : 0)
         let rate = (payload["playbackRate"] as? Double) ?? (isPlaying ? 1.0 : 0.0)
         let elapsed = (payload["elapsedTimeNow"] as? Double)
             ?? (payload["elapsedTime"] as? Double)
-            ?? prev.currentTime
-
-        let bundleId = (payload["bundleIdentifier"] as? String) ?? prev.bundleIdentifier
+            ?? (sameTrack ? prev.currentTime : 0)
+        let bundleId = (payload["bundleIdentifier"] as? String) ?? (sameTrack ? prev.bundleIdentifier : nil)
         let artworkData: Data? = {
-            if let b64 = payload["artworkData"] as? String, !b64.isEmpty {
-                return Data(base64Encoded: b64)
-            }
-            if title == prev.title && artist == prev.artist {
-                return prev.artworkData
-            }
-            return nil
+            if let b64 = payload["artworkData"] as? String, !b64.isEmpty { return Data(base64Encoded: b64) }
+            return sameTrack ? prev.artworkData : nil
         }()
 
-        let updated = PlaybackState(
-            bundleIdentifier: bundleId,
-            isPlaying: isPlaying,
-            title: title,
-            artist: artist,
-            album: album,
-            currentTime: max(0, elapsed),
-            duration: max(0, duration),
-            playbackRate: rate > 0 ? rate : 1.0,
-            lastUpdated: Date(),
-            artworkData: artworkData
-        )
-        subject.send(updated)
+        subject.send(PlaybackState(
+            bundleIdentifier: bundleId, isPlaying: isPlaying, title: title, artist: artist, album: album,
+            currentTime: max(0, elapsed), duration: max(0, duration),
+            playbackRate: rate > 0 ? rate : 1.0, lastUpdated: Date(), artworkData: artworkData
+        ))
     }
 
     private func sendAdapterCommand(_ args: [String]) {
@@ -254,13 +229,18 @@ final class NowPlayingController: MediaControllerProtocol {
         }
     }
 
-    private nonisolated static func runAdapter(script: URL, framework: URL, args: [String]) -> Data? {
+    private nonisolated static func runAdapter(script: URL, framework: URL, args: [String], timeout: TimeInterval = 5.0) -> Data? {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
         proc.arguments = [script.path, framework.path] + args
         let out = Pipe()
         proc.standardOutput = out
         proc.standardError = FileHandle.nullDevice
+
+        let killer = DispatchWorkItem { if proc.isRunning { proc.terminate() } }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: killer)
+        defer { killer.cancel() }
+
         do {
             try proc.run()
             let data = out.fileHandleForReading.readDataToEndOfFile()
@@ -277,10 +257,7 @@ final class NowPlayingController: MediaControllerProtocol {
         let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
             .appendingPathComponent("com.conbenksl.lumora/MusicAdapter/\(hash)", isDirectory: true)
         let fwURL = cacheDir.appendingPathComponent("MediaRemoteAdapter.framework", isDirectory: true)
-
-        if FileManager.default.fileExists(atPath: fwURL.appendingPathComponent("MediaRemoteAdapter").path) {
-            return fwURL
-        }
+        if FileManager.default.fileExists(atPath: fwURL.appendingPathComponent("MediaRemoteAdapter").path) { return fwURL }
 
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
         let unzip = Process()
