@@ -149,9 +149,9 @@ struct GeminiHardwareCore: View {
                 Spacer()
                 Group {
                     if style == .prismRibbon {
-                        GeminiFlowingRibbonView(isAnimating: isOpened && isPulsing)
-                            .frame(height: 28)
-                            .blur(radius: 18)
+                        ObsidianTheme.geminiLinear
+                            .frame(height: 26)
+                            .blur(radius: 16)
                             .opacity(isOpened ? 0.24 : 0)
                     } else if style == .geminiPlasma {
                         RadialGradient(
@@ -236,6 +236,7 @@ struct GeminiLockedBorderAndAura: View {
     let bottomRadius: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isSpinning = false
+    @State private var isBreathing = false
 
     private let glowPadding: CGFloat = 44
 
@@ -262,8 +263,15 @@ struct GeminiLockedBorderAndAura: View {
     }
 
     var body: some View {
-        let topMaskColor: Color = isRibbonOnly ? .clear : .white
-        let midMaskColor: Color = isRibbonOnly ? .white.opacity(0.15) : .white
+        // When opened in Prism Ribbon style, focus the aura along the bottom edge;
+        // when closed (32pt physical notch), keep the full rim vivid so the pulse never fades away.
+        let isOpenedRibbon = isRibbonOnly && isOpened
+        let s0: Double = isOpenedRibbon ? 0.0 : (isRibbonOnly ? 0.55 : 1.0)
+        let s1: Double = isOpenedRibbon ? 0.0 : (isRibbonOnly ? 0.88 : 1.0)
+        let s2: Double = isOpenedRibbon ? 0.26 : 1.0
+
+        let outerOpacity: Double = isOpened ? 0.44 : 0.62
+        let innerOpacity: Double = isOpened ? 0.64 : 0.84
 
         ZStack {
             // Unified 2-pass liquid-glass halo (runs 100% on CoreAnimation GPU at 120Hz!)
@@ -274,13 +282,13 @@ struct GeminiLockedBorderAndAura: View {
                         LiquidAuraEdge(
                             topCornerRadius: topRadius,
                             bottomCornerRadius: bottomRadius,
-                            outwardOffset: 7.5
+                            outwardOffset: 8.5
                         )
                         .stroke(.white, style: StrokeStyle(lineWidth: 16, lineCap: .round, lineJoin: .round))
                         .padding(glowPadding)
                     }
                     .blur(radius: 14)
-                    .opacity(0.40)
+                    .opacity(outerOpacity)
 
                 // Layer 2: Soft melted inner liquid glow (zero harsh wire!)
                 rotatingSpectrum
@@ -288,18 +296,24 @@ struct GeminiLockedBorderAndAura: View {
                         LiquidAuraEdge(
                             topCornerRadius: topRadius,
                             bottomCornerRadius: bottomRadius,
-                            outwardOffset: 2.5
+                            outwardOffset: 2.8
                         )
-                        .stroke(.white, style: StrokeStyle(lineWidth: 6.5, lineCap: .round, lineJoin: .round))
+                        .stroke(.white, style: StrokeStyle(lineWidth: 7.0, lineCap: .round, lineJoin: .round))
                         .padding(glowPadding)
                     }
-                    .blur(radius: 3.5)
-                    .opacity(0.60)
+                    .blur(radius: 4.0)
+                    .opacity(innerOpacity)
             }
             // Smoothly shapes between Full-Surround (Style A) and Bottom-Prism-Ribbon (Style B)
             .mask {
                 LinearGradient(
-                    colors: [topMaskColor, midMaskColor, .white],
+                    stops: [
+                        .init(color: .white.opacity(s0), location: 0.00),
+                        .init(color: .white.opacity(s1), location: 0.32),
+                        .init(color: .white.opacity(s2), location: 0.54),
+                        .init(color: .white, location: 0.72),
+                        .init(color: .white, location: 1.00),
+                    ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -307,6 +321,13 @@ struct GeminiLockedBorderAndAura: View {
             .opacity(auraVisible ? 1 : 0)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.34), value: style)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: auraVisible)
+            .opacity((isBreathing && !reduceMotion) ? 0.80 : 1.0)
+            .animation(
+                (isBreathing && !reduceMotion)
+                    ? .easeInOut(duration: 2.0).repeatForever(autoreverses: true)
+                    : .default,
+                value: isBreathing
+            )
 
             // Whisper-thin glass specular edge when expanded
             NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
@@ -326,23 +347,29 @@ struct GeminiLockedBorderAndAura: View {
         .onAppear {
             guard !reduceMotion else { return }
             isSpinning = true
+            isBreathing = true
         }
         .onChange(of: reduceMotion) { _, reduced in
             isSpinning = !reduced
+            isBreathing = !reduced
         }
     }
 
+    /// Layout-neutral rotating spectrum: Color.clear locks strictly to the parent's proposed
+    /// panel+padding bounds while the oversized AngularGradient rotates inside an overlay.
     private var rotatingSpectrum: some View {
-        AngularGradient(colors: Self.liquidGeminiColors, center: .center)
-            .frame(width: 760, height: 760)
-            .rotationEffect(.degrees(isSpinning ? -360 : 0))
-            .animation(
-                isSpinning
-                    ? .linear(duration: 7.2).repeatForever(autoreverses: false)
-                    : .default,
-                value: isSpinning
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Color.clear
+            .overlay {
+                AngularGradient(colors: Self.liquidGeminiColors, center: .center)
+                    .frame(width: 760, height: 760)
+                    .rotationEffect(.degrees(isSpinning ? -360 : 0))
+                    .animation(
+                        isSpinning
+                            ? .linear(duration: 6.2).repeatForever(autoreverses: false)
+                            : .default,
+                        value: isSpinning
+                    )
+            }
             .clipped()
     }
 }
