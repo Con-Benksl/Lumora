@@ -220,11 +220,11 @@ private struct LiquidAuraEdge: Shape {
     }
 }
 
-// MARK: - Pure-SwiftUI Locked-Geometry Liquid-Glass Gemini Pulse Halo
+// MARK: - 120Hz Zero-TimelineView GPU Liquid-Glass Gemini Pulse Halo
 //
-// Combines the original VibeSurroundGlow's soft, melted dual-blur liquid aura
-// (zero harsh wire!) with 100% pure-SwiftUI Animatable geometry so it blooms
-// and retracts in exact pixel-lockstep with NotchShape.
+// Uses a pure SwiftUI GPU-rotated AngularGradient masked by Animatable
+// LiquidAuraEdge: ZERO TimelineView body rebuilds, ZERO NSViewRepresentable
+// frame snapping, and only 2 unified blur passes (A/B smoothly crossfade mask).
 
 struct GeminiLockedBorderAndAura: View {
     let style: NotchAppearanceStyle
@@ -235,128 +235,115 @@ struct GeminiLockedBorderAndAura: View {
     let topRadius: CGFloat
     let bottomRadius: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isSpinning = false
 
     private let glowPadding: CGFloat = 44
 
-    // Soft pastel-luminous liquid Gemini spectrum (no harsh neon wire!)
     private static let liquidGeminiColors: [Color] = [
         Color(red: 0.24, green: 0.78, blue: 1.00), // Liquid Ice Cyan
         Color(red: 0.32, green: 0.54, blue: 1.00), // Gemini Sapphire
         Color(red: 0.76, green: 0.42, blue: 1.00), // Liquid Amethyst
         Color(red: 1.00, green: 0.42, blue: 0.68), // Rose Quartz
         Color(red: 0.34, green: 0.92, blue: 0.74), // Aurora Mint
-        Color(red: 0.24, green: 0.78, blue: 1.00), // Wrap smoothly
+        Color(red: 0.24, green: 0.78, blue: 1.00), // Seamless loop
     ]
 
-    private var isVisible: Bool {
+    private var auraVisible: Bool {
         switch style {
         case .geminiPlasma, .prismRibbon:
             return isOpened || showClosedAura
         case .pureBlack:
-            return isOpened
+            return false
         }
     }
 
+    private var isRibbonOnly: Bool {
+        style == .prismRibbon
+    }
+
     var body: some View {
-        let shouldTick = (isVisible || isClosing) && !reduceMotion && style != .pureBlack
+        let topMaskColor: Color = isRibbonOnly ? .clear : .white
+        let midMaskColor: Color = isRibbonOnly ? .white.opacity(0.15) : .white
 
-        // 15fps on a dreamy 7.2s liquid cycle looks silky-smooth while keeping CPU very low!
-        TimelineView(.animation(minimumInterval: shouldTick ? 1.0 / 15.0 : 1.0)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            let period = isFast ? 4.4 : 7.2
-            let angle = Angle.degrees(shouldTick ? -(t / period).truncatingRemainder(dividingBy: 1.0) * 360.0 : 0)
-            let breath = shouldTick ? (sin(t * 1.6) * 0.5 + 0.5) : 0.6
-            let shift = CGFloat(shouldTick ? (t * 0.22).truncatingRemainder(dividingBy: 1.0) : 0)
-
-            let conic = AngularGradient(
-                colors: Self.liquidGeminiColors,
-                center: .center,
-                angle: angle
-            )
-
-            let ribbon = LinearGradient(
-                colors: Self.liquidGeminiColors + [Self.liquidGeminiColors[1], Self.liquidGeminiColors[2]],
-                startPoint: UnitPoint(x: -1.0 + shift * 2.0, y: 0.5),
-                endPoint: UnitPoint(x: 1.0 + shift * 2.0, y: 0.5)
-            )
-
-            let plasmaOn = isVisible && style == .geminiPlasma
-            let ribbonOn = isVisible && style == .prismRibbon
-            let pureOn = isOpened && style == .pureBlack
-
+        ZStack {
+            // Unified 2-pass liquid-glass halo (runs 100% on CoreAnimation GPU at 120Hz!)
             ZStack {
-                // Style A: Dreamy full-surround liquid-glass plasma (persistent — crossfades smoothly!)
-                ZStack {
-                    LiquidAuraEdge(
-                        topCornerRadius: topRadius,
-                        bottomCornerRadius: bottomRadius,
-                        outwardOffset: isOpened ? 7 : 9
-                    )
-                    .stroke(conic, style: StrokeStyle(lineWidth: isOpened ? 16 : 18, lineCap: .round, lineJoin: .round))
-                    .padding(glowPadding)
-                    .blur(radius: 16)
-                    .opacity(0.28 + breath * 0.16)
-
-                    LiquidAuraEdge(
-                        topCornerRadius: topRadius,
-                        bottomCornerRadius: bottomRadius,
-                        outwardOffset: 2.5
-                    )
-                    .stroke(conic, style: StrokeStyle(lineWidth: 6.5, lineCap: .round, lineJoin: .round))
-                    .padding(glowPadding)
-                    .blur(radius: 4.0)
-                    .opacity(0.44 + breath * 0.22)
-                }
-                .opacity(plasmaOn ? 1 : 0)
-
-                // Style B: Dreamy bottom liquid prism wave (persistent — crossfades smoothly!)
-                ZStack {
-                    LiquidAuraEdge(
-                        topCornerRadius: topRadius,
-                        bottomCornerRadius: bottomRadius,
-                        outwardOffset: 6
-                    )
-                    .stroke(ribbon, style: StrokeStyle(lineWidth: 16, lineCap: .round))
-                    .mask(
-                        LinearGradient(colors: [.clear, .clear, .white.opacity(0.65), .white], startPoint: .top, endPoint: .bottom)
-                    )
-                    .padding(glowPadding)
+                // Layer 1: Wide dreamy liquid-glass outer mist
+                rotatingSpectrum
+                    .mask {
+                        LiquidAuraEdge(
+                            topCornerRadius: topRadius,
+                            bottomCornerRadius: bottomRadius,
+                            outwardOffset: 7.5
+                        )
+                        .stroke(.white, style: StrokeStyle(lineWidth: 16, lineCap: .round, lineJoin: .round))
+                        .padding(glowPadding)
+                    }
                     .blur(radius: 14)
-                    .opacity(0.34 + breath * 0.20)
+                    .opacity(0.40)
 
-                    LiquidAuraEdge(
-                        topCornerRadius: topRadius,
-                        bottomCornerRadius: bottomRadius,
-                        outwardOffset: 2
-                    )
-                    .stroke(ribbon, style: StrokeStyle(lineWidth: 5.5, lineCap: .round))
-                    .mask(
-                        LinearGradient(colors: [.clear, .clear, .white.opacity(0.75), .white], startPoint: .top, endPoint: .bottom)
-                    )
-                    .padding(glowPadding)
-                    .blur(radius: 3.0)
-                    .opacity(0.54 + breath * 0.24)
-                }
-                .opacity(ribbonOn ? 1 : 0)
-
-                // Subtle specular rim for opened state (all styles)
-                NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
-                    .stroke(
-                        LinearGradient(
-                            colors: [Color.white.opacity(pureOn ? 0.18 : 0.14), Color.white.opacity(0.05)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.7
-                    )
-                    .padding(glowPadding)
-                    .opacity(isOpened ? 1 : 0)
+                // Layer 2: Soft melted inner liquid glow (zero harsh wire!)
+                rotatingSpectrum
+                    .mask {
+                        LiquidAuraEdge(
+                            topCornerRadius: topRadius,
+                            bottomCornerRadius: bottomRadius,
+                            outwardOffset: 2.5
+                        )
+                        .stroke(.white, style: StrokeStyle(lineWidth: 6.5, lineCap: .round, lineJoin: .round))
+                        .padding(glowPadding)
+                    }
+                    .blur(radius: 3.5)
+                    .opacity(0.60)
             }
+            // Smoothly shapes between Full-Surround (Style A) and Bottom-Prism-Ribbon (Style B)
+            .mask {
+                LinearGradient(
+                    colors: [topMaskColor, midMaskColor, .white],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .opacity(auraVisible ? 1 : 0)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.34), value: style)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: isVisible)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: auraVisible)
+
+            // Whisper-thin glass specular edge when expanded
+            NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(style == .pureBlack ? 0.18 : 0.14), Color.white.opacity(0.05)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.7
+                )
+                .padding(glowPadding)
+                .opacity(isOpened ? 1 : 0)
         }
         .padding(-glowPadding)
         .allowsHitTesting(false)
+        .onAppear {
+            guard !reduceMotion else { return }
+            isSpinning = true
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            isSpinning = !reduced
+        }
+    }
+
+    private var rotatingSpectrum: some View {
+        AngularGradient(colors: Self.liquidGeminiColors, center: .center)
+            .frame(width: 760, height: 760)
+            .rotationEffect(.degrees(isSpinning ? -360 : 0))
+            .animation(
+                isSpinning
+                    ? .linear(duration: 7.2).repeatForever(autoreverses: false)
+                    : .default,
+                value: isSpinning
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
     }
 }
 
