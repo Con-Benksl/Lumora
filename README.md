@@ -19,6 +19,12 @@ A lightweight, pure-Swift macOS Dynamic Island for the MacBook notch — bringin
 - Download `Lumora-3.0.0.dmg` from [GitHub Releases](https://github.com/Con-Benksl/Lumora/releases), open it, and drag `Lumora.app` to `Applications`.
 - Because builds are ad-hoc signed, Control-click `Lumora.app` → **Open** on first launch.
 
+## Development and AI disclosure
+
+AI tools wrote the code. I completed all other aspects of the project, including defining the architecture and making technical decisions.
+
+Here, “I” refers to the project author.
+
 ## License
 
 Licensed under GPL-3.0. See [LICENSE](./LICENSE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
