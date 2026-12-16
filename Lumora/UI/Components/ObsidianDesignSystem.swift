@@ -280,10 +280,13 @@ struct GeminiLockedBorderAndAura: View {
                 endPoint: UnitPoint(x: 1.0 + shift * 2.0, y: 0.5)
             )
 
+            let plasmaOn = isVisible && style == .geminiPlasma
+            let ribbonOn = isVisible && style == .prismRibbon
+            let pureOn = isOpened && style == .pureBlack
+
             ZStack {
-                switch style {
-                case .geminiPlasma:
-                    // Layer 1: Wide dreamy liquid-glass outer mist (exact VibeSurroundGlow softness!)
+                // Style A: Dreamy full-surround liquid-glass plasma (persistent — crossfades smoothly!)
+                ZStack {
                     LiquidAuraEdge(
                         topCornerRadius: topRadius,
                         bottomCornerRadius: bottomRadius,
@@ -292,9 +295,8 @@ struct GeminiLockedBorderAndAura: View {
                     .stroke(conic, style: StrokeStyle(lineWidth: isOpened ? 16 : 18, lineCap: .round, lineJoin: .round))
                     .padding(glowPadding)
                     .blur(radius: 16)
-                    .opacity(isVisible ? (0.28 + breath * 0.16) : 0)
+                    .opacity(0.28 + breath * 0.16)
 
-                    // Layer 2: Soft melted inner liquid glow (blurred — zero harsh wire edge!)
                     LiquidAuraEdge(
                         topCornerRadius: topRadius,
                         bottomCornerRadius: bottomRadius,
@@ -303,19 +305,12 @@ struct GeminiLockedBorderAndAura: View {
                     .stroke(conic, style: StrokeStyle(lineWidth: 6.5, lineCap: .round, lineJoin: .round))
                     .padding(glowPadding)
                     .blur(radius: 4.0)
-                    .opacity(isVisible ? (0.44 + breath * 0.22) : 0)
+                    .opacity(0.44 + breath * 0.22)
+                }
+                .opacity(plasmaOn ? 1 : 0)
 
-                    // Delicate whisper-thin glass specular sheen ONLY when expanded
-                    NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
-                        .stroke(
-                            LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.05)], startPoint: .top, endPoint: .bottom),
-                            lineWidth: 0.65
-                        )
-                        .padding(glowPadding)
-                        .opacity(isOpened ? 1 : 0)
-
-                case .prismRibbon:
-                    // Dreamy melted bottom liquid prism wave
+                // Style B: Dreamy bottom liquid prism wave (persistent — crossfades smoothly!)
+                ZStack {
                     LiquidAuraEdge(
                         topCornerRadius: topRadius,
                         bottomCornerRadius: bottomRadius,
@@ -327,7 +322,7 @@ struct GeminiLockedBorderAndAura: View {
                     )
                     .padding(glowPadding)
                     .blur(radius: 14)
-                    .opacity(isVisible ? (0.34 + breath * 0.20) : 0)
+                    .opacity(0.34 + breath * 0.20)
 
                     LiquidAuraEdge(
                         topCornerRadius: topRadius,
@@ -340,26 +335,25 @@ struct GeminiLockedBorderAndAura: View {
                     )
                     .padding(glowPadding)
                     .blur(radius: 3.0)
-                    .opacity(isVisible ? (0.54 + breath * 0.24) : 0)
-
-                    NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
-                        .stroke(
-                            LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.04), .clear], startPoint: .top, endPoint: .bottom),
-                            lineWidth: 0.65
-                        )
-                        .padding(glowPadding)
-                        .opacity(isOpened ? 1 : 0)
-
-                case .pureBlack:
-                    NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
-                        .stroke(
-                            LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.06)], startPoint: .top, endPoint: .bottom),
-                            lineWidth: 0.75
-                        )
-                        .padding(glowPadding)
-                        .opacity(isOpened ? 1 : 0)
+                    .opacity(0.54 + breath * 0.24)
                 }
+                .opacity(ribbonOn ? 1 : 0)
+
+                // Subtle specular rim for opened state (all styles)
+                NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(pureOn ? 0.18 : 0.14), Color.white.opacity(0.05)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.7
+                    )
+                    .padding(glowPadding)
+                    .opacity(isOpened ? 1 : 0)
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.34), value: style)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: isVisible)
         }
         .padding(-glowPadding)
         .allowsHitTesting(false)

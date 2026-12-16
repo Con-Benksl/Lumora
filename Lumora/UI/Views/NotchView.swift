@@ -337,6 +337,7 @@ struct NotchView: View {
                 }
                 .padding(.top, 8)
                 .padding(.bottom, 4)
+                .transition(.opacity.animation(.easeInOut(duration: 0.22)))
             } else {
                 // Style A (Gemini Plasma) & Pure OLED: Borderless stacked floating content
                 VStack(spacing: 12) {
@@ -359,6 +360,7 @@ struct NotchView: View {
                     )
                 }
                 .padding(.top, 10)
+                .transition(.opacity.animation(.easeInOut(duration: 0.22)))
             }
 
         case .inspect(let session):
@@ -377,8 +379,9 @@ struct NotchView: View {
         let all = NotchAppearanceStyle.availableCases
         guard let idx = all.firstIndex(of: appearanceStyle) else { return }
         let next = all[(idx + 1) % all.count]
-        withAnimation(.spring(duration: 0.34, bounce: 0.12)) {
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.08)) {
             appearanceStyleRaw = next.rawValue
+            viewModel.isCompactRibbonStyle = (next == .prismRibbon)
         }
     }
 
