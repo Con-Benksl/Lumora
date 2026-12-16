@@ -86,15 +86,16 @@ final class NotchViewModel: ObservableObject {
             width = min(screenRect.width * 0.46, 548)
             height = 390
         case .telemetry:
-            width = min(screenRect.width * 0.45, 532)
+            width = min(screenRect.width * 0.45, 540)
             switch telemetryStyle {
             case .bentoPulse:    height = headerHeight + 186
             case .segmentedDeck: height = headerHeight + 148
             case .arcRings:      height = headerHeight + 136
             }
         case .home:
-            // Includes 16pt concave shoulder inset + 20pt breathing margin per side (= 72pt total)
-            width = min(screenRect.width * 0.44, 516)
+            // Includes 16pt concave shoulder inset + 20pt breathing margin per side (= 72pt total),
+            // leaving >= 136pt strictly clear on each side of the 179pt physical camera notch.
+            width = min(screenRect.width * 0.45, 540)
             if isCompactRibbonStyle && homeShowsMusic {
                 height = headerHeight + 96
             } else {

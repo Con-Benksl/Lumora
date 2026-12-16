@@ -281,7 +281,12 @@ struct NotchView: View {
     @ViewBuilder
     private func headerRow(contentWidth: CGFloat) -> some View {
         if viewModel.status == .opened {
-            HStack(spacing: 8) {
+            // Reserve exact physical camera notch width + 16pt safety clearance so header pills
+            // NEVER collide with the physical MacBook notch housing.
+            let notchClearance = viewModel.hasPhysicalNotch ? (viewModel.deviceNotchRect.width + 16) : 24
+            let wingWidth = max(90, (contentWidth - notchClearance) / 2)
+
+            HStack(spacing: 0) {
                 // Left of camera notch: Gemini Sparkle + Lumora
                 HStack(spacing: 6) {
                     GeminiSparkleIcon(size: 13, animate: isPulsing)
@@ -290,31 +295,33 @@ struct NotchView: View {
                         .tracking(0.3)
                         .foregroundStyle(Color.white.opacity(0.84))
                 }
+                .frame(width: wingWidth, alignment: .leading)
 
-                Spacer()
+                Spacer(minLength: notchClearance)
 
-                // Right of camera notch: whisper-clean inline telemetry + quick style & settings
-                HStack(spacing: 8) {
+                // Right of camera notch: strictly fits inside right clear wing
+                HStack(spacing: 5) {
                     if telemetryEnabled {
                         inlineTelemetryText
                     }
 
                     GlassCircleButton(
                         systemName: "sparkles",
-                        size: 21,
-                        iconSize: 9.5,
+                        size: 20,
+                        iconSize: 9,
                         helpText: l10n.t("切换风格（\(styleLocalizedName(appearanceStyle))）", "Switch Style (\(appearanceStyle.displayName))"),
                         action: cycleAppearanceStyle
                     )
 
                     GlassCircleButton(
                         systemName: "gearshape.fill",
-                        size: 21,
-                        iconSize: 9.5,
+                        size: 20,
+                        iconSize: 9,
                         helpText: l10n.t("设置 (⌘,)", "Settings (⌘,)"),
                         action: { viewModel.openSettingsWindow() }
                     )
                 }
+                .frame(width: wingWidth, alignment: .trailing)
             }
             .frame(width: contentWidth)
             .transition(.panelContent(reduceMotion: reduceMotion))
@@ -333,26 +340,28 @@ struct NotchView: View {
         return Button {
             viewModel.toggleTelemetry()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 3) {
                 Text(cpu)
-                    .foregroundStyle(s.cpuUsage > 0.7 ? ObsidianTheme.amber : (isTelemetryOpen ? ObsidianTheme.geminiCyan : Color.white.opacity(0.60)))
+                    .foregroundStyle(s.cpuUsage > 0.7 ? ObsidianTheme.amber : (isTelemetryOpen ? ObsidianTheme.geminiCyan : Color.white.opacity(0.68)))
                 Text("·")
-                    .foregroundStyle(Color.white.opacity(0.24))
+                    .foregroundStyle(Color.white.opacity(0.26))
                 Text(bat)
-                    .foregroundStyle(s.isCharging ? ObsidianTheme.emerald : Color.white.opacity(0.60))
+                    .foregroundStyle(s.isCharging ? ObsidianTheme.emerald : Color.white.opacity(0.68))
                 Image(systemName: isTelemetryOpen ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 7.5, weight: .bold))
-                    .foregroundStyle(isTelemetryOpen ? ObsidianTheme.geminiViolet : Color.white.opacity(0.32))
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(isTelemetryOpen ? ObsidianTheme.geminiViolet : Color.white.opacity(0.36))
             }
-            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
             .monospacedDigit()
-            .padding(.horizontal, 7)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .background(
-                Capsule().fill(isTelemetryOpen ? ObsidianTheme.geminiViolet.opacity(0.22) : Color.white.opacity(0.06))
+                Capsule().fill(isTelemetryOpen ? ObsidianTheme.geminiViolet.opacity(0.24) : Color.white.opacity(0.07))
             )
             .overlay(
-                Capsule().strokeBorder(isTelemetryOpen ? ObsidianTheme.geminiViolet.opacity(0.50) : Color.clear, lineWidth: 0.6)
+                Capsule().strokeBorder(isTelemetryOpen ? ObsidianTheme.geminiViolet.opacity(0.55) : Color.clear, lineWidth: 0.6)
             )
             .contentShape(Capsule())
         }
