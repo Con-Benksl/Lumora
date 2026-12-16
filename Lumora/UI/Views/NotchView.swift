@@ -178,7 +178,10 @@ struct NotchView: View {
     // MARK: - Panel Shell
 
     private var panel: some View {
-        let contentWidth = max(220, viewModel.openedSize.width - 36)
+        // NotchShape insets left/right walls by animatedTopCornerRadius (16pt) when opened;
+        // 36pt per side gives a clean, luxurious 20pt inner visual breathing margin!
+        let horizontalInset: CGFloat = 36
+        let contentWidth = max(220, viewModel.openedSize.width - horizontalInset * 2)
 
         return VStack(alignment: .center, spacing: 0) {
             headerRow(contentWidth: contentWidth)
@@ -190,8 +193,8 @@ struct NotchView: View {
                     .transition(.panelContent(reduceMotion: reduceMotion))
             }
         }
-        .padding(.horizontal, viewModel.status == .opened ? 18 : 0)
-        .padding(.bottom, viewModel.status == .opened ? 16 : 0)
+        .padding(.horizontal, viewModel.status == .opened ? horizontalInset : 0)
+        .padding(.bottom, viewModel.status == .opened ? 20 : 0)
         .frame(width: notchSize.width, height: notchSize.height, alignment: .top)
         .background(PanelPresentationReader(presentation: viewModel.panelPresentation).allowsHitTesting(false))
         .background {
@@ -336,7 +339,7 @@ struct NotchView: View {
                 .padding(.bottom, 4)
             } else {
                 // Style A (Gemini Plasma) & Pure OLED: Borderless stacked floating content
-                VStack(spacing: 10) {
+                VStack(spacing: 12) {
                     if musicManager.isVisible {
                         MusicCardView(musicManager: musicManager, compactHorizontal: false) {
                             musicManager.openSourceApp()
@@ -355,7 +358,7 @@ struct NotchView: View {
                         compactSideColumn: false
                     )
                 }
-                .padding(.top, 6)
+                .padding(.top, 10)
             }
 
         case .inspect(let session):

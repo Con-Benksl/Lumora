@@ -80,20 +80,19 @@ final class NotchViewModel: ObservableObject {
 
         switch contentType {
         case .inspect:
-            width = min(screenRect.width * 0.44, 512)
-            height = 380
+            width = min(screenRect.width * 0.46, 548)
+            height = 390
         case .home:
-            width = min(screenRect.width * 0.42, 476)
+            // Includes 16pt concave shoulder inset + 20pt breathing margin per side (= 72pt total)
+            width = min(screenRect.width * 0.44, 516)
             if isCompactRibbonStyle && homeShowsMusic {
-                // Style B: ultra-sleek wide editorial split
-                height = headerHeight + 92
+                height = headerHeight + 102
             } else {
-                // Style A / Pure OLED: deterministic single-arc height (zero mid-flight jump!)
-                let musicH: CGFloat = homeShowsMusic ? 84 : 0
+                let musicH: CGFloat = homeShowsMusic ? 90 : 0
                 let sessionsH: CGFloat = homeSessionCount > 0
-                    ? min(CGFloat(homeSessionCount), 3.0) * 40 + 16
-                    : (homeShowsMusic ? 34 : 52)
-                height = headerHeight + 24 + musicH + sessionsH
+                    ? min(CGFloat(homeSessionCount), 3.0) * 40 + 18
+                    : (homeShowsMusic ? 36 : 54)
+                height = headerHeight + 34 + musicH + sessionsH
             }
         }
 
