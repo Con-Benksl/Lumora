@@ -50,11 +50,27 @@ struct NotchView: View {
     }
 
     var body: some View {
+        lifecycleObservedContainer
+            .onChange(of: sessionMonitor.instances) { _, inst in syncLayoutFlags(); handleWaitingChange(inst) }
+            .onChange(of: sessionMonitor.pendingInstances) { _, pending in handlePendingChange(pending) }
+            .onChange(of: sessionMonitor.completionNotification) { _, note in if let note { notifyCompletion(pids: [note.pid]) } }
+            .onChange(of: musicManager.playbackState) { _, _ in syncLayoutFlags() }
+            .onChange(of: appearanceStyleRaw) { _, _ in
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.06)) { syncLayoutFlags() }
+            }
+    }
+
+    private var baseContainer: some View {
         ZStack(alignment: .top) { panel }
             .opacity(isVisible ? 1 : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .preferredColorScheme(.dark)
-            .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
+            .transaction { transaction in
+                if reduceMotion {
+                    transaction.animation = nil
+                    transaction.disablesAnimations = true
+                }
+            }
             .onAppear {
                 viewModel.desiredClosedExpansionWidth = 0
                 viewModel.closedNotchExpansionWidth = 0
@@ -66,13 +82,18 @@ struct NotchView: View {
                 performanceMonitor.stop()
             }
             .task(id: shouldShowPanel) {
-                if shouldShowPanel { isVisible = true }
-                else {
+                if shouldShowPanel {
+                    isVisible = true
+                } else {
                     try? await Task.sleep(for: .seconds(reduceMotion ? 0 : PanelMotion.closeSpring.settlingDuration))
                     guard !Task.isCancelled else { return }
                     isVisible = false
                 }
             }
+    }
+
+    private var lifecycleObservedContainer: some View {
+        baseContainer
             .onChange(of: viewModel.status) { _, s in
                 performanceMonitor.setActive(s == .opened && telemetryEnabled)
                 performanceMonitor.setDetailedActive(s == .opened && viewModel.contentType == .telemetry)
@@ -82,16 +103,14 @@ struct NotchView: View {
                 performanceMonitor.setDetailedActive(viewModel.status == .opened && type == .telemetry)
             }
             .onChange(of: telemetryStyleRaw) { _, raw in
-                withAnimation(reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.08)) { viewModel.telemetryStyle = TelemetryDashboardStyle.resolve(raw) }
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.08)) {
+                    viewModel.telemetryStyle = TelemetryDashboardStyle.resolve(raw)
+                }
             }
             .onChange(of: telemetryEnabled) { _, on in
-                performanceMonitor.setActive(viewModel.status == .opened && on); syncLayoutFlags()
+                performanceMonitor.setActive(viewModel.status == .opened && on)
+                syncLayoutFlags()
             }
-            .onChange(of: sessionMonitor.instances) { _, inst in syncLayoutFlags(); handleWaitingChange(inst) }
-            .onChange(of: sessionMonitor.pendingInstances) { _, pending in handlePendingChange(pending) }
-            .onChange(of: sessionMonitor.completionNotification) { _, note in if let note { notifyCompletion(pids: [note.pid]) } }
-            .onChange(of: musicManager.playbackState) { _, _ in syncLayoutFlags() }
-            .onChange(of: appearanceStyleRaw) { _, _ in withAnimation(reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.06)) { syncLayoutFlags() } }
     }
 
     private var panel: some View {
