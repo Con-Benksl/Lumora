@@ -234,18 +234,18 @@ struct GeminiLockedBorderAndAura: View {
             ZStack {
                 switch style {
                 case .geminiPlasma:
-                    // Zero-blur multi-pass Metal vector halo (10x lower CPU than offscreen Gaussian blur)
+                    // Zero-blur multi-pass Metal vector pulse halo (extra luminous rhythmic pulse when closed!)
                     edge
-                        .stroke(conic, style: StrokeStyle(lineWidth: isOpened ? 11 : 7, lineCap: .round, lineJoin: .round))
-                        .opacity(isVisible ? (0.09 + breath * 0.08) : 0)
+                        .stroke(conic, style: StrokeStyle(lineWidth: isOpened ? 11 : 10, lineCap: .round, lineJoin: .round))
+                        .opacity(isVisible ? (isOpened ? (0.09 + breath * 0.08) : (0.12 + breath * 0.16)) : 0)
 
                     edge
-                        .stroke(conic, style: StrokeStyle(lineWidth: isOpened ? 5.5 : 4, lineCap: .round, lineJoin: .round))
-                        .opacity(isVisible ? (0.20 + breath * 0.14) : 0)
+                        .stroke(conic, style: StrokeStyle(lineWidth: isOpened ? 5.5 : 5.0, lineCap: .round, lineJoin: .round))
+                        .opacity(isVisible ? (isOpened ? (0.20 + breath * 0.14) : (0.24 + breath * 0.24)) : 0)
 
                     edge
-                        .stroke(conic, style: StrokeStyle(lineWidth: isOpened ? 1.8 : 1.4, lineCap: .round, lineJoin: .round))
-                        .opacity(isVisible ? 0.96 : 0)
+                        .stroke(conic, style: StrokeStyle(lineWidth: isOpened ? 1.8 : 2.0, lineCap: .round, lineJoin: .round))
+                        .opacity(isVisible ? (isOpened ? 0.96 : (0.68 + breath * 0.32)) : 0)
 
                 case .prismRibbon:
                     edge
@@ -256,18 +256,18 @@ struct GeminiLockedBorderAndAura: View {
                         .opacity(isOpened ? 1 : 0)
 
                     edge
-                        .stroke(ribbon, style: StrokeStyle(lineWidth: isOpened ? 9 : 6, lineCap: .round))
+                        .stroke(ribbon, style: StrokeStyle(lineWidth: isOpened ? 9 : 8, lineCap: .round))
                         .mask(
-                            LinearGradient(colors: [.clear, .clear, .white.opacity(0.55), .white], startPoint: .top, endPoint: .bottom)
+                            LinearGradient(colors: [.clear, .clear, .white.opacity(0.6), .white], startPoint: .top, endPoint: .bottom)
                         )
-                        .opacity(isVisible ? (0.14 + breath * 0.12) : 0)
+                        .opacity(isVisible ? (0.16 + breath * 0.22) : 0)
 
                     edge
-                        .stroke(ribbon, style: StrokeStyle(lineWidth: isOpened ? 2.4 : 1.8, lineCap: .round))
+                        .stroke(ribbon, style: StrokeStyle(lineWidth: isOpened ? 2.4 : 2.2, lineCap: .round))
                         .mask(
                             LinearGradient(colors: [.clear, .clear, .white.opacity(0.75), .white], startPoint: .top, endPoint: .bottom)
                         )
-                        .opacity(isVisible ? 0.98 : 0)
+                        .opacity(isVisible ? (isOpened ? 0.98 : (0.72 + breath * 0.28)) : 0)
 
                 case .pureBlack:
                     edge

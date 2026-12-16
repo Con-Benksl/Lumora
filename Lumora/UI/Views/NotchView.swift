@@ -56,18 +56,6 @@ struct NotchView: View {
         return waitingTimestamps.values.contains { now.timeIntervalSince($0) < 30 }
     }
 
-    private var showMusicActivity: Bool {
-        musicManager.isVisible && (!hasPendingPermission && !isAnyProcessing)
-    }
-
-    private var showCompactMusic: Bool {
-        viewModel.status != .opened && showMusicActivity && !menuBarOrganizer.isYieldingToSystem
-    }
-
-    private var showHeaderAgentActivity: Bool {
-        (isAnyProcessing || hasPendingPermission || hasWaitingForInput) && !menuBarOrganizer.isYieldingToSystem
-    }
-
     private var showClosedAura: Bool {
         let musicPulse = musicManager.isVisible && musicManager.playbackState.isPlaying && musicEdgeGlowEnabled
         let aiPulse = (isAnyProcessing || hasPendingPermission) && vibeGlowEnabled
@@ -81,38 +69,36 @@ struct NotchView: View {
     private var shouldShowPanel: Bool {
         !viewModel.hasPhysicalNotch || viewModel.status != .closed
             || isAnyProcessing || hasPendingPermission || hasWaitingForInput
-            || showMusicActivity || activityCoordinator.expandingActivity.show
+            || showClosedAura || activityCoordinator.expandingActivity.show
     }
 
     private var closedNotchSize: CGSize {
         CGSize(width: viewModel.deviceNotchRect.width, height: viewModel.deviceNotchRect.height)
     }
 
-    /// Desired horizontal wing span when menu bar has room (tight 33pt/side — half the old bloat).
-    private var desiredExpansionWidth: CGFloat {
-        let wings: CGFloat = 66
-        if showMusicActivity { return wings }
-        if hasPendingPermission { return wings + 14 }
-        if isAnyProcessing || hasWaitingForInput { return wings }
-        return 0
-    }
+    /// Music never expands horizontally into the menu bar — only pulses along the physical notch rim.
+    private var desiredExpansionWidth: CGFloat { 0 }
+    private var expansionWidth: CGFloat { 0 }
 
-    /// Actual closed wing span — smoothly tucks to 0 when colliding with a menu bar item.
-    private var expansionWidth: CGFloat {
-        menuBarOrganizer.isYieldingToSystem ? 0 : desiredExpansionWidth
+    /// Tiny 3pt live-pixel outset around the dead physical notch cutout so the rainbow pulse rim shines cleanly.
+    private var closedAuraOutset: CGFloat {
+        showClosedAura ? 3.0 : 0
     }
 
     private var notchSize: CGSize {
         switch viewModel.status {
         case .closed, .popping:
-            return viewModel.geometry.closedPanelSize(expansionWidth: expansionWidth)
+            return viewModel.geometry.closedPanelSize(
+                expansionWidth: 0,
+                auraRimOutset: closedAuraOutset
+            )
         case .opened:
             return viewModel.openedSize
         }
     }
 
     private var closedContentWidth: CGFloat {
-        closedNotchSize.width + expansionWidth
+        closedNotchSize.width + closedAuraOutset * 2
     }
 
     private var panelShape: NotchShape {
@@ -259,11 +245,7 @@ struct NotchView: View {
 
     @ViewBuilder
     private func headerRow(contentWidth: CGFloat) -> some View {
-        if showCompactMusic {
-            CompactMusicActivityView(musicManager: musicManager)
-                .frame(width: closedContentWidth, height: closedNotchSize.height)
-                .transition(.panelCompact(reduceMotion: reduceMotion))
-        } else if viewModel.status == .opened {
+        if viewModel.status == .opened {
             HStack(spacing: 8) {
                 // Left of camera notch: Gemini Sparkle + Lumora
                 HStack(spacing: 6) {
@@ -302,10 +284,9 @@ struct NotchView: View {
             .frame(width: contentWidth)
             .transition(.panelContent(reduceMotion: reduceMotion))
         } else {
-            closedAgentWings
+            // Closed state: clean physical-notch footprint (zero menu bar intrusion, rainbow rim pulses around edge)
+            Color.clear
                 .frame(width: closedContentWidth, height: closedNotchSize.height)
-                .opacity(isBouncing && !reduceMotion ? 0.65 : 1)
-                .transition(.panelCompact(reduceMotion: reduceMotion))
         }
     }
 
@@ -323,37 +304,6 @@ struct NotchView: View {
         }
         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
         .monospacedDigit()
-    }
-
-    private var closedAgentWings: some View {
-        HStack(spacing: 0) {
-            if showHeaderAgentActivity {
-                HStack(spacing: 4) {
-                    GeminiSparkleIcon(size: 13.5, animate: isAnyProcessing || hasPendingPermission)
-                    if hasPendingPermission {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(ObsidianTheme.amber)
-                    }
-                }
-                .padding(.leading, 9)
-            }
-
-            Spacer(minLength: 0)
-
-            if showHeaderAgentActivity {
-                Group {
-                    if isAnyProcessing || hasPendingPermission {
-                        ProcessingSpinner(color: ObsidianTheme.geminiViolet)
-                    } else if hasWaitingForInput {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(ObsidianTheme.emerald)
-                    }
-                }
-                .padding(.trailing, 9)
-            }
-        }
     }
 
     // MARK: - Expanded Body (Style A Borderless Vertical vs Style B Editorial Wide Split)

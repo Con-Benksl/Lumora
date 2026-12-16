@@ -29,10 +29,10 @@ struct NotchGeometry: Sendable {
         )
     }
 
-    func closedPanelSize(expansionWidth: CGFloat = 0) -> CGSize {
+    func closedPanelSize(expansionWidth: CGFloat = 0, auraRimOutset: CGFloat = 0) -> CGSize {
         CGSize(
-            width: deviceNotchRect.width + expansionWidth,
-            height: max(26, deviceNotchRect.height)
+            width: deviceNotchRect.width + expansionWidth + auraRimOutset * 2,
+            height: max(26, deviceNotchRect.height) + auraRimOutset
         )
     }
 
