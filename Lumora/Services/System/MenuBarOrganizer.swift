@@ -4,6 +4,7 @@
 //
 
 import AppKit
+import ApplicationServices
 import Combine
 import Foundation
 
@@ -14,12 +15,12 @@ final class MenuBarOrganizer: ObservableObject {
 
     @Published private(set) var isEnabled = false
     @Published private(set) var isExpanded = false
+    /// True when a left app menu or right status icon overlaps Lumora's closed wings.
+    /// Lumora smoothly tucks its closed wings back to the physical notch width instead of hiding.
     @Published private(set) var isYieldingToSystem = false
     @Published private(set) var needsAccessibility = false
 
-    var usesSystemMenuBar: Bool {
-        Foundation.ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
-    }
+    var usesSystemMenuBar: Bool { true }
 
     private let systemMonitor = SystemMenuBarMonitor()
     private var avoidanceState = MenuBarAvoidanceState()
@@ -30,16 +31,21 @@ final class MenuBarOrganizer: ObservableObject {
     func start() {
         guard !hasStarted else { return }
         hasStarted = true
-        guard usesSystemMenuBar, UserDefaults.standard.bool(forKey: Self.enabledKey) else { return }
+        guard UserDefaults.standard.bool(forKey: Self.enabledKey) else { return }
         isEnabled = true
+        requestAccessibilityIfNeeded()
         startSystemMonitor()
     }
 
     func setEnabled(_ enabled: Bool) {
-        guard usesSystemMenuBar, enabled != isEnabled else { return }
+        guard enabled != isEnabled else { return }
         isEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: Self.enabledKey)
-        if enabled { startSystemMonitor() } else { stopSystemMonitor() }
+        if enabled {
+            startSystemMonitor()
+        } else {
+            stopSystemMonitor()
+        }
     }
 
     func protectMenuBarRect(_ rect: CGRect) {
@@ -52,7 +58,7 @@ final class MenuBarOrganizer: ObservableObject {
         avoidanceState.begin()
         isYieldingToSystem = avoidanceState.isYielding
         systemMonitor.start { [weak self] frames, trusted in
-            guard let self, self.isEnabled, self.usesSystemMenuBar else { return }
+            guard let self, self.isEnabled else { return }
             self.systemItemFrames = frames
             self.needsAccessibility = !trusted
             self.updateSystemAvoidance()
@@ -64,12 +70,19 @@ final class MenuBarOrganizer: ObservableObject {
         systemItemFrames = nil
         needsAccessibility = false
         avoidanceState.stop()
-        isYieldingToSystem = avoidanceState.isYielding
+        isYieldingToSystem = false
     }
 
     private func updateSystemAvoidance() {
-        guard usesSystemMenuBar, isEnabled else { return }
+        guard isEnabled else { return }
         isYieldingToSystem = avoidanceState.update(items: systemItemFrames, protectedRect: protectedMenuBarRect)
+    }
+
+    func requestAccessibilityIfNeeded() {
+        if !AXIsProcessTrusted() {
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        }
     }
 
     func openAccessibilitySettings() {

@@ -31,7 +31,7 @@ struct NotchGeometry: Sendable {
 
     func closedPanelSize(expansionWidth: CGFloat = 0) -> CGSize {
         CGSize(
-            width: deviceNotchRect.width + expansionWidth + 24,
+            width: deviceNotchRect.width + expansionWidth,
             height: max(26, deviceNotchRect.height)
         )
     }

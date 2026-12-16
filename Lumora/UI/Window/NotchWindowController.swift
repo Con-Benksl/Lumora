@@ -62,17 +62,16 @@ class NotchWindowController: NSWindowController {
         notchWindow.setFrame(windowFrame, display: true)
 
         // Preserve the visible hit area throughout an interruptible close.
-        viewModel.$status.combineLatest(viewModel.$isClosing, MenuBarOrganizer.shared.$isExpanded,
-                                        MenuBarOrganizer.shared.$isYieldingToSystem)
-            .sink { [weak notchWindow] status, isClosing, isExpanded, isYielding in
-                let isShowingMenuBar = isExpanded || isYielding
-                notchWindow?.ignoresMouseEvents = isShowingMenuBar || (status != .opened && !isClosing)
-                notchWindow?.alphaValue = isShowingMenuBar ? 0 : 1
-                if isShowingMenuBar { notchWindow?.resignKey() }
+        // Note: MenuBarOrganizer.isYieldingToSystem tucks the closed wings back into
+        // the physical notch instead of hiding the window, so hovering always works!
+        viewModel.$status.combineLatest(viewModel.$isClosing)
+            .sink { [weak notchWindow] status, isClosing in
+                notchWindow?.ignoresMouseEvents = (status != .opened && !isClosing)
+                notchWindow?.alphaValue = 1
             }
             .store(in: &cancellables)
 
-        viewModel.$closedNotchExpansionWidth
+        viewModel.$desiredClosedExpansionWidth
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateMenuBarProtection() }
             .store(in: &cancellables)
@@ -84,9 +83,7 @@ class NotchWindowController: NSWindowController {
             .sink { [weak notchWindow, weak viewModel] status in
                 switch status {
                 case .opened:
-                    // Don't steal focus when opened by notification (task finished)
-                    if viewModel?.openReason != .notification, !MenuBarOrganizer.shared.isExpanded,
-                       !MenuBarOrganizer.shared.isYieldingToSystem {
+                    if viewModel?.openReason != .notification {
                         NSApp.activate(ignoringOtherApps: false)
                         notchWindow?.makeKey()
                     }
@@ -146,9 +143,9 @@ class NotchWindowController: NSWindowController {
     }
 
     private func updateMenuBarProtection() {
-        // The resident compact strip competes with system icons. Opening Lumora
-        // intentionally must not enlarge this probe and hide its own window.
-        let width = viewModel.geometry.closedPanelSize(expansionWidth: viewModel.closedNotchExpansionWidth).width
+        // Probe the DESIRED wing width (with hysteresis) so shrinking wings on collision
+        // never causes an open/close oscillation loop!
+        let width = viewModel.geometry.closedPanelSize(expansionWidth: viewModel.desiredClosedExpansionWidth).width
         let height = max(24, screen.safeAreaInsets.top)
         MenuBarOrganizer.shared.protectMenuBarRect(CGRect(
             x: screen.frame.midX - width / 2, y: screen.frame.maxY - height,

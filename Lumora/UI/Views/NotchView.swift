@@ -15,6 +15,7 @@ struct NotchView: View {
     @StateObject private var activityCoordinator = NotchActivityCoordinator.shared
     @StateObject private var musicManager = MusicManager()
     @StateObject private var performanceMonitor = PerformanceMonitor()
+    @ObservedObject private var menuBarOrganizer = MenuBarOrganizer.shared
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -60,11 +61,11 @@ struct NotchView: View {
     }
 
     private var showCompactMusic: Bool {
-        viewModel.status != .opened && showMusicActivity
+        viewModel.status != .opened && showMusicActivity && !menuBarOrganizer.isYieldingToSystem
     }
 
     private var showHeaderAgentActivity: Bool {
-        isAnyProcessing || hasPendingPermission || hasWaitingForInput
+        (isAnyProcessing || hasPendingPermission || hasWaitingForInput) && !menuBarOrganizer.isYieldingToSystem
     }
 
     private var showClosedAura: Bool {
@@ -87,12 +88,18 @@ struct NotchView: View {
         CGSize(width: viewModel.deviceNotchRect.width, height: viewModel.deviceNotchRect.height)
     }
 
-    private var expansionWidth: CGFloat {
-        let wings = 2 * max(22, closedNotchSize.height - 4) + 20
+    /// Desired horizontal wing span when menu bar has room (tight 33pt/side — half the old bloat).
+    private var desiredExpansionWidth: CGFloat {
+        let wings: CGFloat = 66
         if showMusicActivity { return wings }
-        if hasPendingPermission { return wings + 16 }
+        if hasPendingPermission { return wings + 14 }
         if isAnyProcessing || hasWaitingForInput { return wings }
         return 0
+    }
+
+    /// Actual closed wing span — smoothly tucks to 0 when colliding with a menu bar item.
+    private var expansionWidth: CGFloat {
+        menuBarOrganizer.isYieldingToSystem ? 0 : desiredExpansionWidth
     }
 
     private var notchSize: CGSize {
@@ -131,6 +138,7 @@ struct NotchView: View {
             }
         }
         .onAppear {
+            viewModel.desiredClosedExpansionWidth = desiredExpansionWidth
             viewModel.closedNotchExpansionWidth = expansionWidth
             sessionMonitor.startMonitoring()
             syncLayoutFlags()
@@ -171,6 +179,9 @@ struct NotchView: View {
         .onChange(of: musicManager.playbackState) { _, _ in
             syncLayoutFlags()
         }
+        .onChange(of: desiredExpansionWidth) { _, width in
+            viewModel.desiredClosedExpansionWidth = width
+        }
         .onChange(of: expansionWidth) { _, width in
             viewModel.closedNotchExpansionWidth = width
         }
@@ -194,7 +205,7 @@ struct NotchView: View {
                     .transition(.panelContent(reduceMotion: reduceMotion))
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, viewModel.status == .opened ? 18 : 0)
         .padding(.bottom, viewModel.status == .opened ? 16 : 0)
         .frame(width: notchSize.width, height: notchSize.height, alignment: .top)
         .background(PanelPresentationReader(presentation: viewModel.panelPresentation).allowsHitTesting(false))
@@ -231,6 +242,7 @@ struct NotchView: View {
             value: viewModel.status
         )
         .animation(reduceMotion ? nil : .notchMorph, value: appearanceStyleRaw)
+        .animation(reduceMotion ? nil : .notchMorph, value: expansionWidth)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isBouncing)
         .contentShape(panelShape)
         .onHover { hovering in

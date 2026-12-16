@@ -1,8 +1,15 @@
+//
+//  SystemMenuBarMonitor.swift
+//  Lumora
+//
+//  Reads BOTH right-side macOS status icons (MenuBarAgent) and left-side
+//  frontmost-app menu items via Accessibility so Lumora smoothly tucks its
+//  closed wings before touching any menu bar content.
+//
+
 import AppKit
 import ApplicationServices
 
-/// macOS 27 combines status items in MenuBarAgent. Read geometry through AX,
-/// without screen capture, rearranging other apps, or polling the render thread.
 @MainActor
 final class SystemMenuBarMonitor {
     private var timer: Timer?
@@ -12,21 +19,27 @@ final class SystemMenuBarMonitor {
     func start(_ receive: @escaping @MainActor ([CGRect]?, Bool) -> Void) {
         stop()
         let token = generation
+
         func refresh() {
             guard task == nil else { return }
             let trusted = AXIsProcessTrusted()
-            guard trusted, let pid = NSRunningApplication.runningApplications(
-                withBundleIdentifier: "com.apple.MenuBarAgent"
-            ).first?.processIdentifier else {
-                receive(nil, trusted)
+            guard trusted else {
+                receive(nil, false)
                 return
             }
-            // AX and CG use a top-left origin anchored to the primary display,
-            // even when the selected Lumora screen is above or left of it.
+
+            let statusPid = NSRunningApplication.runningApplications(
+                withBundleIdentifier: "com.apple.MenuBarAgent"
+            ).first?.processIdentifier
+                ?? NSRunningApplication.runningApplications(
+                    withBundleIdentifier: "com.apple.controlcenter"
+                ).first?.processIdentifier
+            let frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier
             let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
+
             task = Task { [weak self] in
                 let worker = Task.detached(priority: .utility) {
-                    Self.readFrames(pid: pid)
+                    Self.readAllMenuBarFrames(statusPid: statusPid, frontAppPid: frontPid)
                 }
                 let frames = await withTaskCancellationHandler {
                     await worker.value
@@ -35,15 +48,17 @@ final class SystemMenuBarMonitor {
                 }
                 guard let self, self.generation == token else { return }
                 self.task = nil
-                receive(frames?.map {
+                let converted = frames.map {
                     CGRect(x: $0.minX, y: primaryTop - $0.maxY, width: $0.width, height: $0.height)
-                }, true)
+                }
+                receive(converted, true)
             }
         }
-        timer = Timer(timeInterval: 0.25, repeats: true) { _ in
+
+        timer = Timer(timeInterval: 0.30, repeats: true) { _ in
             MainActor.assumeIsolated { refresh() }
         }
-        timer?.tolerance = 0.05
+        timer?.tolerance = 0.06
         RunLoop.main.add(timer!, forMode: .common)
         refresh()
     }
@@ -56,63 +71,65 @@ final class SystemMenuBarMonitor {
         task = nil
     }
 
-    private nonisolated static func readFrames(pid: pid_t) -> [CGRect]? {
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.05)
-        guard let barValue = attribute(app, kAXExtrasMenuBarAttribute),
-              CFGetTypeID(barValue) == AXUIElementGetTypeID() else { return nil }
-        let bar = barValue as! AXUIElement
-        guard let children = attribute(bar, kAXChildrenAttribute) as? [AXUIElement],
-              children.count <= 150 else { return nil }
-        let deadline = Date().addingTimeInterval(0.2)
-        var frames: [CGRect] = []
-        for child in children {
-            guard !Task.isCancelled, Date() < deadline else { return nil }
-            if let frame = frame(child) {
-                // Ignore offscreen folded items and whole-bar/spacer containers.
-                // Screen intersection is evaluated by the organizer, not here.
-                if frame.width > 0, frame.width < 1000, frame.height > 0, frame.height <= 64 {
-                    frames.append(frame)
-                }
-            } else {
-                // An incomplete layout is unknown, never evidence that it is safe
-                // to draw over icons. Retry on the next bounded sample.
-                return nil
+    private nonisolated static func readAllMenuBarFrames(statusPid: pid_t?, frontAppPid: pid_t?) -> [CGRect] {
+        var result: [CGRect] = []
+        let deadline = Date().addingTimeInterval(0.22)
+
+        // 1. Right-side system & third-party status items
+        if let statusPid {
+            let app = AXUIElementCreateApplication(statusPid)
+            AXUIElementSetMessagingTimeout(app, 0.05)
+            if let extras = elementAttribute(app, kAXExtrasMenuBarAttribute) {
+                result.append(contentsOf: childFrames(of: extras, deadline: deadline))
             }
         }
-        // The native overflow arrow can live in an attribute instead of the
-        // normal child array. Its clickable rectangle needs the same protection.
-        for element in [bar] + children {
-            guard !Task.isCancelled, Date() < deadline else { return nil }
-            var value: CFTypeRef?
-            AXUIElementSetMessagingTimeout(element, 0.05)
-            let result = AXUIElementCopyAttributeValue(element, kAXOverflowButtonAttribute as CFString, &value)
-            if result == .attributeUnsupported || result == .noValue { continue }
-            guard result == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID(),
-                  let bounds = frame(value as! AXUIElement) else { return nil }
-            frames.append(bounds)
+
+        // 2. Left-side frontmost application menu bar items (Apple, App, File, Edit, ...)
+        if let frontAppPid, Date() < deadline {
+            let app = AXUIElementCreateApplication(frontAppPid)
+            AXUIElementSetMessagingTimeout(app, 0.05)
+            if let menuBar = elementAttribute(app, kAXMenuBarAttribute) {
+                result.append(contentsOf: childFrames(of: menuBar, deadline: deadline))
+            }
+        }
+
+        return result
+    }
+
+    private nonisolated static func childFrames(of container: AXUIElement, deadline: Date) -> [CGRect] {
+        guard let children = attribute(container, kAXChildrenAttribute) as? [AXUIElement],
+              children.count <= 150 else { return [] }
+        var frames: [CGRect] = []
+        for child in children {
+            guard !Task.isCancelled, Date() < deadline else { break }
+            if let f = frame(child), f.width > 0, f.width < 600, f.height > 0, f.height <= 64 {
+                frames.append(f)
+            }
         }
         return frames
     }
 
+    private nonisolated static func elementAttribute(_ element: AXUIElement, _ key: String) -> AXUIElement? {
+        guard let raw = attribute(element, key), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+        return (raw as! AXUIElement)
+    }
+
     private nonisolated static func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
-        AXUIElementSetMessagingTimeout(element, 0.05)
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
         return value
     }
 
     private nonisolated static func frame(_ element: AXUIElement) -> CGRect? {
-        guard let position = attribute(element, kAXPositionAttribute),
-              let size = attribute(element, kAXSizeAttribute),
-              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
-        else { return nil }
+        guard let pos = attribute(element, kAXPositionAttribute),
+              let sz = attribute(element, kAXSizeAttribute),
+              CFGetTypeID(pos) == AXValueGetTypeID(),
+              CFGetTypeID(sz) == AXValueGetTypeID() else { return nil }
         var point = CGPoint.zero
-        var dimensions = CGSize.zero
-        guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
-              AXValueGetValue(size as! AXValue, .cgSize, &dimensions),
-              point.x.isFinite, point.y.isFinite, dimensions.width.isFinite, dimensions.height.isFinite
-        else { return nil }
-        return CGRect(origin: point, size: dimensions)
+        var size = CGSize.zero
+        guard AXValueGetValue(pos as! AXValue, .cgPoint, &point),
+              AXValueGetValue(sz as! AXValue, .cgSize, &size),
+              point.x.isFinite, point.y.isFinite, size.width.isFinite, size.height.isFinite else { return nil }
+        return CGRect(origin: point, size: size)
     }
 }

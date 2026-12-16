@@ -45,6 +45,7 @@ final class NotchViewModel: ObservableObject {
     @Published var animatedTopCornerRadius: CGFloat = 6
     @Published var animatedBottomCornerRadius: CGFloat = 14
     @Published var closedNotchExpansionWidth: CGFloat = 0
+    @Published var desiredClosedExpansionWidth: CGFloat = 0
 
     @Published var keyboardSelectedIndex: Int = -1
     @Published var keyboardActivateTrigger: UUID?
@@ -128,7 +129,7 @@ final class NotchViewModel: ObservableObject {
     private func handleMouseMove(_ location: CGPoint) {
         let previousLocation = lastMouseLocation
         lastMouseLocation = location
-        guard NSApp.modalWindow == nil, !MenuBarOrganizer.shared.isYieldingToSystem else {
+        guard NSApp.modalWindow == nil else {
             cancelHoverTimers()
             return
         }
@@ -153,7 +154,6 @@ final class NotchViewModel: ObservableObject {
         if isHovering && (status == .closed || status == .popping) {
             let item = DispatchWorkItem { [weak self] in
                 guard let self, self.isHovering, NSApp.modalWindow == nil,
-                      !MenuBarOrganizer.shared.isYieldingToSystem,
                       self.status != .opened else { return }
                 self.notchOpen(reason: .hover)
             }
@@ -164,7 +164,7 @@ final class NotchViewModel: ObservableObject {
             let exitPage = contentType.id
             let item = DispatchWorkItem { [weak self] in
                 guard let self, self.status == .opened, !self.isHovering,
-                      NSApp.modalWindow == nil, !MenuBarOrganizer.shared.isYieldingToSystem else { return }
+                      NSApp.modalWindow == nil else { return }
                 let live = NSEvent.mouseLocation
                 let inside = self.geometry.isPointInOpenedPanel(live, size: self.openedSize)
                 if inside || self.openedSize != exitSize || self.contentType.id != exitPage {
@@ -182,7 +182,7 @@ final class NotchViewModel: ObservableObject {
     private func handleMouseDown() {
         let location = NSEvent.mouseLocation
         lastMouseLocation = location
-        guard NSApp.modalWindow == nil, !MenuBarOrganizer.shared.isYieldingToSystem else {
+        guard NSApp.modalWindow == nil else {
             cancelHoverTimers()
             return
         }
@@ -220,7 +220,6 @@ final class NotchViewModel: ObservableObject {
 
     func notchOpen(reason: NotchOpenReason = .unknown) {
         cancelHoverTimers()
-        guard !MenuBarOrganizer.shared.isYieldingToSystem else { return }
         closingID = nil
         isClosing = false
         openReason = reason
