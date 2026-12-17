@@ -52,3 +52,9 @@ dist/
 
 # Xcode profiling data
 *.profraw
+
+# Local AI agent harness state (kept out of public repo)
+feature_list.json
+progress.md
+session-handoff.md
+
