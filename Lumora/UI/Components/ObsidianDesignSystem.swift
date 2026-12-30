@@ -200,6 +200,7 @@ struct GeminiLockedBorderAndAura: View {
     let isFast: Bool
     let topRadius: CGFloat
     let bottomRadius: CGFloat
+    var customColors: [Color]? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isSpinning = false
     @State private var isBreathing = false
@@ -294,9 +295,10 @@ struct GeminiLockedBorderAndAura: View {
     }
 
     private var rotatingSpectrum: some View {
-        Color.clear
+        let colors = (customColors?.isEmpty == false) ? customColors! : Self.liquidGeminiColors
+        return Color.clear
             .overlay {
-                AngularGradient(colors: Self.liquidGeminiColors, center: .center)
+                AngularGradient(colors: colors, center: .center)
                     .frame(width: 760, height: 760)
                     .rotationEffect(.degrees(isSpinning ? -360 : 0))
                     .animation(isSpinning ? .linear(duration: 6.2).repeatForever(autoreverses: false) : .default, value: isSpinning)

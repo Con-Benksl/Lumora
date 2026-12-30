@@ -15,6 +15,7 @@ import ImageIO
 final class MusicManager: ObservableObject {
     @Published private(set) var playbackState = PlaybackState()
     @Published private(set) var albumArt: NSImage?
+    @Published private(set) var adaptivePalette: AdaptiveAuraPalette?
     @Published private(set) var sourceApp: SourceApp?
 
     private var cancellables = Set<AnyCancellable>()
@@ -46,7 +47,9 @@ final class MusicManager: ObservableObject {
                 guard let self else { return }
                 let prev = self.playbackState
                 self.playbackState = state
-                if state.artworkData != prev.artworkData { self.updateArtwork(state.artworkData) }
+                if state.artworkData != prev.artworkData {
+                    self.updateArtwork(state.artworkData, trackKey: "\(state.title)|\(state.artist)|\(state.album)")
+                }
                 if state.bundleIdentifier != prev.bundleIdentifier { self.sourceApp = self.resolveSourceApp(state.bundleIdentifier) }
             }
             .store(in: &cancellables)
@@ -67,18 +70,23 @@ final class MusicManager: ObservableObject {
     func openSourceApp() { controller.openSourceApp() }
     func seekTo(_ time: TimeInterval) { controller.seekTo(time) }
 
-    private func updateArtwork(_ data: Data?) {
+    private func updateArtwork(_ data: Data?, trackKey: String) {
         artworkTask?.cancel()
         guard let data else {
             artworkTask = nil
             albumArt = nil
+            adaptivePalette = nil
             return
         }
+        let cacheKey = "\(trackKey)#\(data.count)"
         artworkTask = Task.detached(priority: .userInitiated) { [weak self] in
             guard !Task.isCancelled, let thumb = Self.decodeThumbnail(data), !Task.isCancelled else { return }
+            let palette = ArtworkColorExtractor.shared.extractPalette(from: thumb, cacheKey: cacheKey)
+            guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self, !Task.isCancelled, self.playbackState.artworkData == data else { return }
                 self.albumArt = NSImage(cgImage: thumb, size: .zero)
+                self.adaptivePalette = palette
                 self.artworkTask = nil
             }
         }

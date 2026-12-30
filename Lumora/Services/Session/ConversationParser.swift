@@ -39,11 +39,25 @@ enum ConversationParser {
             guard type == "user" || type == "assistant",
                   let message = json["message"] as? [String: Any] else { continue }
 
+            if let model = message["model"] as? String, !model.isEmpty {
+                info.usage.modelName = model
+            }
+
             if let usage = message["usage"] as? [String: Any] {
-                info.usage.inputTokens += (usage["input_tokens"] as? Int ?? 0)
-                    + (usage["cache_read_input_tokens"] as? Int ?? 0)
-                    + (usage["cache_creation_input_tokens"] as? Int ?? 0)
-                info.usage.outputTokens += usage["output_tokens"] as? Int ?? 0
+                let rawIn = usage["input_tokens"] as? Int ?? 0
+                let cacheRead = usage["cache_read_input_tokens"] as? Int ?? 0
+                let cacheCreate = usage["cache_creation_input_tokens"] as? Int ?? 0
+                let rawOut = usage["output_tokens"] as? Int ?? 0
+
+                info.usage.inputTokens += rawIn
+                info.usage.cacheReadTokens += cacheRead
+                info.usage.cacheCreationTokens += cacheCreate
+                info.usage.outputTokens += rawOut
+
+                let turnContext = rawIn + cacheRead + cacheCreate
+                if turnContext > 0 {
+                    info.usage.latestContextTokens = turnContext
+                }
             }
 
             if let extracted = extractText(from: message["content"]) {

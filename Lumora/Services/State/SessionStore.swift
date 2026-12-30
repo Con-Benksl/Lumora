@@ -54,6 +54,7 @@ actor SessionStore {
             if var s = sessions[sid], s.pendingToolId == tid {
                 s.phase = .processing
                 s.lastActivity = Date()
+                if s.activePhaseStartedAt == nil { s.activePhaseStartedAt = s.lastActivity }
                 sessions[sid] = s
                 publish()
             }
@@ -95,11 +96,36 @@ actor SessionStore {
             sessionId: hook.sessionId, provider: provider, cwd: hook.cwd, pid: hook.pid, tty: hook.tty
         )
 
-        if let pid = hook.pid { s.pid = pid }
+        if let pid = hook.pid {
+            s.pid = pid
+            if !s.isInTmux { s.isInTmux = WindowFocusService.isInsideTmux(pid: pid) }
+        }
         if let tty = hook.tty, !tty.isEmpty { s.tty = tty }
         let prevPhase = s.phase
-        s.phase = hook.resolvedPhase
-        s.lastActivity = Date()
+        let nextPhase = hook.resolvedPhase
+        let now = Date()
+        s.phase = nextPhase
+        s.lastActivity = now
+        if nextPhase.isActive {
+            if !prevPhase.isActive || s.activePhaseStartedAt == nil {
+                s.activePhaseStartedAt = now
+            }
+        } else {
+            s.activePhaseStartedAt = nil
+        }
+
+        let isUserPromptEvent = ["UserPromptSubmit", "beforeSubmitPrompt", "PreInvocation", "BeforeAgent", "userPromptSubmitted", "pre_user_prompt"].contains(hook.event)
+        let isToolCallEvent = (hook.tool != nil) && (hook.event == "PreToolUse" || hook.status == "running_tool" || hook.event == "BeforeTool")
+        if isNew || isUserPromptEvent || isToolCallEvent {
+            LocalActivityLedger.shared.record(
+                provider: provider,
+                sessionId: hook.sessionId,
+                projectName: s.projectName,
+                isPrompt: isUserPromptEvent,
+                isToolCall: isToolCallEvent,
+                now: now
+            )
+        }
 
         if let tool = hook.tool {
             s.conversationInfo.lastToolName = tool

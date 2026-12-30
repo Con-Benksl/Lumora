@@ -11,8 +11,8 @@ extension NSScreen {
     /// Returns the size of the notch on this screen (pixel-perfect using macOS APIs)
     var notchSize: CGSize {
         guard safeAreaInsets.top > 0 else {
-            // On non-notched displays, match this screen's actual menu bar height
-            return CGSize(width: 224, height: menuBarHeight)
+            // On non-notched displays, present a sleek centered floating dynamic pill
+            return CGSize(width: 188, height: max(26, min(menuBarHeight, 30)))
         }
 
         let notchHeight = safeAreaInsets.top

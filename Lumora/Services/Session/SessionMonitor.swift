@@ -36,7 +36,22 @@ final class SessionMonitor: ObservableObject {
         let dispatch: @Sendable (SessionEvent) -> Void = { event in
             Task { await SessionStore.shared.process(event) }
         }
-        HookSocketServer.shared.start(onEvent: dispatch)
+        HookSocketServer.shared.start(
+            onEvent: dispatch,
+            onActivity: { activity in
+                Task { @MainActor in
+                    LiveActivityStore.shared.ingest(activity)
+                    if activity.status == .error {
+                        WebhookBridge.shared.notifyActivityError(activity)
+                    }
+                }
+            },
+            onQuota: { quota in
+                Task { @MainActor in
+                    SubscriptionQuotaStore.shared.ingestSocketQuota(quota)
+                }
+            }
+        )
         CodexSessionWatcher.shared.start(onEvent: dispatch)
     }
 

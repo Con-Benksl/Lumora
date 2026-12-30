@@ -96,13 +96,21 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
     private var activeReads: [Int32: ClientConnection] = [:]
     private var pendingPermissions: [String: PendingPermission] = [:]
     private var onEvent: (@Sendable (SessionEvent) -> Void)?
+    private var onActivity: (@Sendable (LiveActivityPayload) -> Void)?
+    private var onQuota: (@Sendable (ProviderQuotaPayload) -> Void)?
 
     private init() {}
 
-    func start(onEvent: @escaping @Sendable (SessionEvent) -> Void) {
+    func start(
+        onEvent: @escaping @Sendable (SessionEvent) -> Void,
+        onActivity: (@Sendable (LiveActivityPayload) -> Void)? = nil,
+        onQuota: (@Sendable (ProviderQuotaPayload) -> Void)? = nil
+    ) {
         queue.async { [weak self] in
             guard let self else { return }
             self.onEvent = onEvent
+            self.onActivity = onActivity
+            self.onQuota = onQuota
             self.startServer()
         }
     }
@@ -255,7 +263,24 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
         guard !conn.closed else { return }
         activeReads.removeValue(forKey: conn.fd)
         let payload = conn.data
-        guard !payload.isEmpty, let event = Self.decodeHookEvent(from: payload) else {
+        guard !payload.isEmpty else {
+            finishRead(conn, closeFD: true)
+            return
+        }
+
+        if let activity = Self.decodeLiveActivity(from: payload) {
+            finishRead(conn, closeFD: true)
+            onActivity?(activity)
+            return
+        }
+
+        if let quota = SubscriptionQuotaParser.decodeSocketQuota(from: payload) {
+            finishRead(conn, closeFD: true)
+            onQuota?(quota)
+            return
+        }
+
+        guard let event = Self.decodeHookEvent(from: payload) else {
             finishRead(conn, closeFD: true)
             return
         }
@@ -343,6 +368,48 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
     private static func isCompleteJSON(_ data: Data) -> Bool {
         guard data.count >= 2 else { return false }
         return (try? JSONSerialization.jsonObject(with: data)) is [String: Any]
+    }
+
+    /// Decodes a backward-compatible Live Activity JSON payload (`"type": "activity"` or `"live_activity"`).
+    /// Returns `nil` for all standard 10-agent hook events so agent routing is untouched.
+    static func decodeLiveActivity(from data: Data) -> LiveActivityPayload? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rawType = (obj["type"] as? String)?.lowercased(),
+              rawType == "activity" || rawType == "live_activity",
+              let id = (obj["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !id.isEmpty else { return nil }
+
+        let statusRaw = (obj["status"] as? String)?.lowercased() ?? "running"
+        let status = LiveActivityStatus(rawValue: statusRaw) ?? .running
+
+        let title = ((obj["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if status != .dismissed && title.isEmpty { return nil }
+
+        let subtitle = (obj["subtitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let progress: Double?
+        if let p = obj["progress"] as? Double {
+            progress = min(1.0, max(0.0, p))
+        } else if let pInt = obj["progress"] as? Int {
+            progress = min(1.0, max(0.0, Double(pInt) / (pInt > 1 ? 100.0 : 1.0)))
+        } else {
+            progress = nil
+        }
+
+        let ttl = (obj["ttl"] as? Double)
+            ?? (obj["ttl_seconds"] as? Double)
+            ?? (obj["ttl"] as? Int).map(Double.init)
+            ?? (obj["ttl_seconds"] as? Int).map(Double.init)
+
+        return LiveActivityPayload(
+            type: rawType,
+            id: id,
+            title: title.isEmpty ? id : String(title.prefix(80)),
+            subtitle: subtitle.flatMap { $0.isEmpty ? nil : String($0.prefix(120)) },
+            progress: progress,
+            status: status,
+            icon: obj["icon"] as? String,
+            ttlSeconds: ttl
+        )
     }
 
     static func decodeHookEvent(from data: Data) -> HookEvent? {

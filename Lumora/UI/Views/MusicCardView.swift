@@ -12,18 +12,41 @@ struct MusicCardView: View {
     var compactHorizontal: Bool = false
     let onOpenSourceApp: () -> Void
 
+    @AppStorage(AppSettings.adaptiveMusicAuraEnabledKey) private var adaptiveAuraEnabled = true
+    @State private var isHoveringCard = false
     @State private var isHoveringTrack = false
     @State private var isHoveringArtwork = false
     @State private var keyMonitor: Any?
+    @State private var scrollMonitor: Any?
+    @State private var lastSwipeAt: Date = .distantPast
+    @State private var swipeAccumX: CGFloat = 0
+    @State private var gestureHintIcon: String?
 
-    private let eqColors = [ObsidianTheme.geminiBlue, ObsidianTheme.geminiViolet, ObsidianTheme.geminiPink]
+    private var eqColors: [Color] {
+        if adaptiveAuraEnabled, let palette = musicManager.adaptivePalette {
+            return palette.equalizerColors
+        }
+        return [ObsidianTheme.geminiBlue, ObsidianTheme.geminiViolet, ObsidianTheme.geminiPink]
+    }
 
     var body: some View {
         Group {
             if compactHorizontal { ribbonSplitLayout } else { plasmaFullLayout }
         }
-        .onAppear { installKeyMonitor() }
-        .onDisappear { removeKeyMonitor() }
+        .overlay(alignment: .topTrailing) {
+            if let icon = gestureHintIcon {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(ObsidianTheme.geminiViolet.opacity(0.65), in: Capsule())
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { isHoveringCard = $0 }
+        .onAppear { installKeyMonitor(); installScrollMonitor() }
+        .onDisappear { removeKeyMonitor(); removeScrollMonitor() }
     }
 
     private var plasmaFullLayout: some View {
@@ -189,5 +212,68 @@ struct MusicCardView: View {
 
     private func removeKeyMonitor() {
         if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
+    }
+
+    private func installScrollMonitor() {
+        removeScrollMonitor()
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            guard isHoveringCard, musicManager.isVisible else { return event }
+            let dx = event.scrollingDeltaX
+            let dy = event.scrollingDeltaY
+
+            // Horizontal trackpad/mouse swipe over the music card switches tracks
+            if abs(dx) > abs(dy) * 1.4, abs(dx) > 1.5 {
+                let now = Date()
+                if now.timeIntervalSince(lastSwipeAt) > 0.55 {
+                    swipeAccumX += dx
+                    if abs(swipeAccumX) >= 28 {
+                        let goNext = swipeAccumX < 0
+                        swipeAccumX = 0
+                        lastSwipeAt = now
+                        if goNext {
+                            musicManager.nextTrack()
+                            flashGestureHint("forward.fill")
+                        } else {
+                            musicManager.previousTrack()
+                            flashGestureHint("backward.fill")
+                        }
+                    }
+                }
+                return nil
+            }
+
+            // Vertical wheel over the progress rail scrubs +/- 5s
+            if isHoveringTrack, abs(dy) > 1.5 {
+                let duration = musicManager.playbackState.duration
+                guard duration > 0 else { return event }
+                let now = Date()
+                if now.timeIntervalSince(lastSwipeAt) > 0.14 {
+                    lastSwipeAt = now
+                    let current = displayedElapsedTime(at: now)
+                    let delta: TimeInterval = dy > 0 ? 5.0 : -5.0
+                    let target = min(max(0, current + delta), duration)
+                    musicManager.seekTo(target)
+                }
+                return nil
+            }
+
+            if event.phase == .ended || event.phase == .cancelled {
+                swipeAccumX = 0
+            }
+            return event
+        }
+    }
+
+    private func removeScrollMonitor() {
+        if let m = scrollMonitor { NSEvent.removeMonitor(m); scrollMonitor = nil }
+    }
+
+    private func flashGestureHint(_ symbol: String) {
+        withAnimation(.easeOut(duration: 0.16)) { gestureHintIcon = symbol }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
+            if gestureHintIcon == symbol {
+                withAnimation(.easeOut(duration: 0.2)) { gestureHintIcon = nil }
+            }
+        }
     }
 }

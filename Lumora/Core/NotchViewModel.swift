@@ -20,12 +20,20 @@ enum NotchOpenReason {
 enum NotchContentType: Equatable {
     case home
     case telemetry
+    case usage
+    case ports
+    case shelf
+    case focus
     case inspect(SessionState)
 
     var id: String {
         switch self {
         case .home: return "home"
         case .telemetry: return "telemetry"
+        case .usage: return "usage"
+        case .ports: return "ports"
+        case .shelf: return "shelf"
+        case .focus: return "focus"
         case .inspect(let session): return "inspect-\(session.sessionId)"
         }
     }
@@ -38,10 +46,13 @@ final class NotchViewModel: ObservableObject {
     @Published var openReason: NotchOpenReason = .unknown
     @Published var contentType: NotchContentType = .home
     @Published var isHovering = false
+    @Published var isExternalFileDragActive = false
 
     @Published var homeSessionCount: Int = 0
+    @Published var homeActivityCount: Int = 0
     @Published var homeShowsMusic: Bool = false
     @Published var homeShowsTelemetry: Bool = true
+    @Published var showsHUDBanner: Bool = false
     @Published var isCompactRibbonStyle: Bool = false
     @Published var telemetryStyle: TelemetryDashboardStyle = .bentoPulse
 
@@ -52,6 +63,7 @@ final class NotchViewModel: ObservableObject {
 
     @Published var keyboardSelectedIndex: Int = -1
     @Published var keyboardActivateTrigger: UUID?
+    @Published var keyboardApprovalTrigger: (approve: Bool, token: UUID)?
 
     private(set) var previousActiveApp: NSRunningApplication?
 
@@ -88,26 +100,38 @@ final class NotchViewModel: ObservableObject {
         case .telemetry:
             width = min(screenRect.width * 0.45, 540)
             switch telemetryStyle {
-            case .bentoPulse:    height = headerHeight + 206
-            case .segmentedDeck: height = headerHeight + 170
-            case .arcRings:      height = headerHeight + 148
+            case .bentoPulse:    height = headerHeight + 190
+            case .segmentedDeck: height = headerHeight + 160
+            case .arcRings:      height = headerHeight + 136
             }
+        case .usage:
+            width = min(screenRect.width * 0.45, 540)
+            height = headerHeight + 232
+        case .ports, .shelf:
+            width = min(screenRect.width * 0.45, 540)
+            height = headerHeight + 216
+        case .focus:
+            width = min(screenRect.width * 0.45, 540)
+            height = headerHeight + 193
         case .home:
             // Includes 16pt concave shoulder inset + 20pt breathing margin per side (= 72pt total),
             // leaving >= 136pt strictly clear on each side of the 179pt physical camera notch.
             width = min(screenRect.width * 0.45, 540)
-            if isCompactRibbonStyle && homeShowsMusic {
+            if isCompactRibbonStyle && homeShowsMusic && homeActivityCount == 0 {
                 height = headerHeight + 96
             } else {
-                let musicH: CGFloat = homeShowsMusic ? 86 : 0
+                let musicH: CGFloat = homeShowsMusic ? 82 : 0
+                let activityH: CGFloat = homeActivityCount > 0 ? min(CGFloat(homeActivityCount), 2.0) * 44 + 8 : 0
+                let denseBarH: CGFloat = homeSessionCount >= 4 ? 26 : 0
                 let sessionsH: CGFloat = homeSessionCount > 0
-                    ? min(CGFloat(homeSessionCount), 3.0) * 30 - 2
-                    : (homeShowsMusic ? 24 : 36)
-                height = headerHeight + 28 + musicH + sessionsH
+                    ? min(CGFloat(homeSessionCount), homeSessionCount >= 4 ? 3.8 : 3.0) * 36 - 2 + denseBarH
+                    : (homeShowsMusic || homeActivityCount > 0 ? 22 : 34)
+                height = headerHeight + 20 + musicH + activityH + sessionsH
             }
         }
 
-        let cappedHeight = min(max(height, 96), max(160, windowHeight - 24))
+        let hudExtra: CGFloat = showsHUDBanner ? 36 : 0
+        let cappedHeight = min(max(height + hudExtra, 96), max(160, windowHeight - 24))
         return CGSize(width: width, height: cappedHeight)
     }
 
@@ -150,6 +174,16 @@ final class NotchViewModel: ObservableObject {
             return
         }
 
+        let isDraggingFiles = (NSEvent.pressedMouseButtons & 1) != 0 && Self.dragPasteboardHasFiles()
+        if !isDraggingFiles && isExternalFileDragActive {
+            isExternalFileDragActive = false
+        }
+
+        if status != .opened && isDraggingFiles && geometry.isPointInNotch(location, expansionWidth: closedNotchExpansionWidth) {
+            openShelfForDrag()
+            return
+        }
+
         let newHovering = status == .opened
             ? geometry.isPointInOpenedPanel(location, size: openedSize)
             : geometry.isPointInNotch(location, expansionWidth: closedNotchExpansionWidth)
@@ -170,6 +204,7 @@ final class NotchViewModel: ObservableObject {
             hoverTimer = item
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.10, execute: item)
         } else if !isHovering && status == .opened {
+            if isDraggingFiles && contentType == .shelf { return }
             let exitSize = openedSize
             let exitPage = contentType.id
             let item = DispatchWorkItem { [weak self] in
@@ -293,6 +328,41 @@ final class NotchViewModel: ObservableObject {
         }
     }
 
+    func toggleUsage() {
+        withAnimation(.spring(duration: 0.32, bounce: 0.08)) {
+            contentType = (contentType == .usage) ? .home : .usage
+        }
+    }
+
+    func togglePorts() {
+        withAnimation(.spring(duration: 0.32, bounce: 0.08)) {
+            contentType = (contentType == .ports) ? .home : .ports
+        }
+    }
+
+    func toggleShelf() {
+        withAnimation(.spring(duration: 0.32, bounce: 0.08)) {
+            contentType = (contentType == .shelf) ? .home : .shelf
+        }
+    }
+
+    func toggleFocus() {
+        withAnimation(.spring(duration: 0.32, bounce: 0.08)) {
+            contentType = (contentType == .focus) ? .home : .focus
+        }
+    }
+
+    func openShelfForDrag() {
+        isExternalFileDragActive = true
+        contentType = .shelf
+        notchOpen(reason: .hover)
+    }
+
+    private static func dragPasteboardHasFiles() -> Bool {
+        guard let types = NSPasteboard(name: .drag).types else { return false }
+        return types.contains(.fileURL)
+    }
+
     func navigateHome() {
         keyboardActivateTrigger = nil
         withAnimation(.spring(duration: 0.28, bounce: 0.08)) {
@@ -311,7 +381,7 @@ final class NotchViewModel: ObservableObject {
             if status == .opened { notchClose(restorePreviousApp: true) }
             else { notchOpen(reason: .keyboard) }
         case .closeNotch:
-            if case .inspect = contentType { navigateHome() }
+            if contentType != .home { navigateHome() }
             else { notchClose(restorePreviousApp: true) }
         case .selectPrevious:
             guard status == .opened, homeSessionCount > 0 else { return }
@@ -323,6 +393,12 @@ final class NotchViewModel: ObservableObject {
             keyboardActivateTrigger = UUID()
         case .navigateBack:
             navigateHome()
+        case .approvePermission:
+            guard status == .opened else { return }
+            keyboardApprovalTrigger = (true, UUID())
+        case .denyPermission:
+            guard status == .opened else { return }
+            keyboardApprovalTrigger = (false, UUID())
         case .openSettings:
             openSettingsWindow()
         }

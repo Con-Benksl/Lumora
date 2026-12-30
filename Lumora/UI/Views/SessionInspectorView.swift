@@ -18,6 +18,9 @@ struct SessionInspectorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             topBar
+            if session.usage.totalTokens > 0 || session.usage.latestContextTokens > 0 {
+                contextMeterBar
+            }
             if let permission = session.activePermission { approvalBanner(permission) }
             recentTimeline
         }
@@ -31,6 +34,7 @@ struct SessionInspectorView: View {
                     Image(systemName: "chevron.left").font(.system(size: 10, weight: .bold))
                     Text(l10n.t("返回", "Back")).font(.system(size: 11.5, weight: .semibold))
                 }
+                .lineLimit(1).fixedSize()
                 .foregroundStyle(.white.opacity(0.85))
                 .padding(.horizontal, 9).padding(.vertical, 5)
                 .background(.white.opacity(0.08), in: Capsule())
@@ -40,7 +44,12 @@ struct SessionInspectorView: View {
 
             AgentIcon(provider: session.provider, size: 14, color: tint, animate: session.phase == .processing)
             VStack(alignment: .leading, spacing: 1) {
-                Text(session.displayTitle).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(session.displayTitle).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                    if session.phase.isActive, let started = session.activePhaseStartedAt {
+                        ActiveElapsedBadge(startedAt: started, tint: tint)
+                    }
+                }
                 Text(abbreviatedPath(session.cwd)).font(.system(size: 10, design: .monospaced)).foregroundStyle(.white.opacity(0.42)).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -54,14 +63,90 @@ struct SessionInspectorView: View {
         }
     }
 
-    private func approvalBanner(_ permission: PermissionContext) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private var contextMeterBar: some View {
+        let usage = session.usage
+        let ratio = usage.contextFillRatio
+        let pct = Int((ratio * 100).rounded())
+        let isHigh = ratio >= 0.80
+        let isMid = ratio >= 0.65 && !isHigh
+        let barColor: Color = isHigh ? ObsidianTheme.coral : (isMid ? ObsidianTheme.amber : ObsidianTheme.geminiCyan)
+
+        return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Image(systemName: "shield.lefthalf.filled").font(.system(size: 11, weight: .semibold)).foregroundStyle(ObsidianTheme.amber)
-                Text(ToolKind.displayName(permission.toolName)).font(.system(size: 11.5, weight: .semibold, design: .monospaced)).foregroundStyle(ObsidianTheme.amber)
+                if usage.latestContextTokens > 0 {
+                    Text(l10n.t("上下文 \(pct)%", "Context \(pct)%"))
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(barColor)
+                    Text("\(UsageInfo.formatTokenCount(usage.latestContextTokens)) / \(UsageInfo.formatTokenCount(usage.contextWindowLimit))")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.42))
+                    if isHigh {
+                        Text(l10n.t("建议压缩", "Compact soon"))
+                            .font(.system(size: 9, weight: .bold))
+                            .lineLimit(1).fixedSize()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(ObsidianTheme.coral.opacity(0.85), in: Capsule())
+                    }
+                } else {
+                    Text(l10n.t("会话消耗", "Session Usage"))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+                Spacer()
+                Text("\(usage.formattedTotal) · \(ModelPricing.formatUSD(usage.estimatedCostUSD))")
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .monospacedDigit()
+            }
+
+            if usage.latestContextTokens > 0 {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.08))
+                        Capsule().fill(barColor)
+                            .frame(width: max(4, geo.size.width * CGFloat(ratio)))
+                    }
+                }
+                .frame(height: 4)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .obsidianCard(cornerRadius: 11, highlighted: isHigh, tint: isHigh ? ObsidianTheme.coral : nil)
+    }
+
+    private func approvalBanner(_ permission: PermissionContext) -> some View {
+        let risk = permission.riskAssessment
+        let isDanger = risk.level == .danger
+        let bannerTint = isDanger ? ObsidianTheme.coral : ObsidianTheme.amber
+        let approveHint = ShortcutStore.shared.combinations(for: .approvePermission).first?.displayString ?? "⌘⏎"
+        let denyHint = ShortcutStore.shared.combinations(for: .denyPermission).first?.displayString ?? "⌘Esc"
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: isDanger ? "exclamationmark.shield.fill" : "shield.lefthalf.filled")
+                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(bannerTint)
+                Text(ToolKind.displayName(permission.toolName))
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced)).foregroundStyle(bannerTint)
+                if risk.level != .safe {
+                    Text(risk.badgeTitle(isChinese: l10n.isChinese))
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .lineLimit(1).fixedSize()
+                        .foregroundStyle(isDanger ? .white : .black.opacity(0.9))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(bannerTint, in: Capsule())
+                }
                 Spacer()
                 Text(session.phase.isWaitingForApproval ? l10n.t("等待审批", "Permission Required") : l10n.t("请在终端审批", "Approve in Terminal"))
                     .font(.system(size: 10, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+            }
+            if risk.level != .safe {
+                HStack(spacing: 5) {
+                    Image(systemName: isDanger ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                        .font(.system(size: 10)).foregroundStyle(bannerTint)
+                    Text(risk.localizedReason(isChinese: l10n.isChinese))
+                        .font(.system(size: 10.5, weight: .medium)).foregroundStyle(bannerTint.opacity(0.95))
+                }
             }
             if let input = permission.formattedInput {
                 Text(input).font(.system(size: 11, design: .monospaced)).foregroundStyle(.white.opacity(0.88)).lineLimit(3)
@@ -72,20 +157,28 @@ struct SessionInspectorView: View {
                 let requestId = permission.toolUseId
                 HStack(spacing: 8) {
                     Button { sessionMonitor.denyPermission(sessionId: session.sessionId, toolUseId: requestId) } label: {
-                        Text(l10n.t("拒绝", "Deny")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(ObsidianTheme.coral)
-                            .frame(maxWidth: .infinity).padding(.vertical, 6)
-                            .background(ObsidianTheme.coral.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(ObsidianTheme.coral.opacity(0.35), lineWidth: 0.6))
+                        HStack(spacing: 5) {
+                            Text(l10n.t("拒绝", "Deny")).font(.system(size: 11.5, weight: .semibold))
+                            Text(denyHint).font(.system(size: 9.5, weight: .medium, design: .monospaced)).opacity(0.7)
+                        }
+                        .foregroundStyle(ObsidianTheme.coral)
+                        .frame(maxWidth: .infinity).padding(.vertical, 6)
+                        .background(ObsidianTheme.coral.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(ObsidianTheme.coral.opacity(0.35), lineWidth: 0.6))
                     }.buttonStyle(TactileScaleButtonStyle())
                     Button { sessionMonitor.approvePermission(sessionId: session.sessionId, toolUseId: requestId) } label: {
-                        Text(l10n.t("允许", "Allow")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.black.opacity(0.9))
-                            .frame(maxWidth: .infinity).padding(.vertical, 6)
-                            .background(ObsidianTheme.emerald, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        HStack(spacing: 5) {
+                            Text(isDanger ? l10n.t("确认允许", "Allow Anyway") : l10n.t("允许", "Allow")).font(.system(size: 11.5, weight: .semibold))
+                            Text(approveHint).font(.system(size: 9.5, weight: .medium, design: .monospaced)).opacity(0.65)
+                        }
+                        .foregroundStyle(.black.opacity(0.9))
+                        .frame(maxWidth: .infinity).padding(.vertical, 6)
+                        .background(isDanger ? ObsidianTheme.amber : ObsidianTheme.emerald, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     }.buttonStyle(TactileScaleButtonStyle())
                 }
             }
         }
-        .padding(11).obsidianCard(cornerRadius: 14, highlighted: true, tint: ObsidianTheme.amber)
+        .padding(11).obsidianCard(cornerRadius: 14, highlighted: true, tint: bannerTint)
     }
 
     private var recentTimeline: some View {
@@ -119,7 +212,7 @@ struct SessionInspectorView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 245)
+                .frame(maxHeight: .infinity)
             }
         }
     }
@@ -127,5 +220,38 @@ struct SessionInspectorView: View {
     private func abbreviatedPath(_ path: String) -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+    }
+}
+
+/// On-demand elapsed runtime pill; only mounted while the expanded island is open and a session is active.
+struct ActiveElapsedBadge: View {
+    let startedAt: Date
+    var tint: Color = ObsidianTheme.geminiCyan
+    var compact: Bool = false
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            if let text = format(from: startedAt, to: context.date) {
+                Text(text)
+                    .font(.system(size: compact ? 9.5 : 10, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .lineLimit(1).fixedSize()
+                    .foregroundStyle(tint.opacity(compact ? 0.82 : 0.92))
+                    .padding(.horizontal, compact ? 5 : 6)
+                    .padding(.vertical, compact ? 1.5 : 2)
+                    .background(tint.opacity(0.14), in: Capsule())
+            }
+        }
+    }
+
+    private func format(from start: Date, to now: Date) -> String? {
+        let total = max(0, Int(now.timeIntervalSince(start)))
+        guard total >= 1 else { return nil }
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 { return String(format: "%dh %02dm", h, m) }
+        if m > 0 { return String(format: "%dm %02ds", m, s) }
+        return "\(s)s"
     }
 }

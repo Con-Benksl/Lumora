@@ -48,25 +48,51 @@ struct TelemetryDashboardView: View {
     }
 
     private var topControlRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Button(action: { viewModel.navigateHome() }) {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left").font(.system(size: 9.5, weight: .bold))
                     Text(l10n.t("返回", "Back")).font(.system(size: 11, weight: .semibold))
                 }
+                .lineLimit(1).fixedSize()
                 .foregroundStyle(Color.white.opacity(0.84))
-                .padding(.horizontal, 9).padding(.vertical, 4)
+                .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(Color.white.opacity(0.08), in: Capsule())
+            }
+            .buttonStyle(TactileScaleButtonStyle())
+
+            Button(action: { viewModel.toggleUsage() }) {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "chart.bar.xaxis").font(.system(size: 9, weight: .semibold))
+                    Text(l10n.t("用量", "AI")).font(.system(size: 10, weight: .semibold))
+                }
+                .lineLimit(1).fixedSize()
+                .foregroundStyle(ObsidianTheme.geminiCyan.opacity(0.86))
+                .padding(.horizontal, 7).padding(.vertical, 4)
+                .background(ObsidianTheme.geminiViolet.opacity(0.16), in: Capsule())
+            }
+            .buttonStyle(TactileScaleButtonStyle())
+
+            Button(action: { viewModel.togglePorts() }) {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "network").font(.system(size: 9, weight: .semibold))
+                    Text(l10n.t("端口", "Ports")).font(.system(size: 10, weight: .semibold))
+                }
+                .lineLimit(1).fixedSize()
+                .foregroundStyle(Color.white.opacity(0.65))
+                .padding(.horizontal, 7).padding(.vertical, 4)
+                .background(Color.white.opacity(0.07), in: Capsule())
             }
             .buttonStyle(TactileScaleButtonStyle())
 
             if let temp = s.batteryTempC {
                 Text(String(format: "%.0f°C", temp) + (s.batteryWatts.map { String(format: " · %.1fW", $0) } ?? ""))
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.45)).monospacedDigit()
+                    .lineLimit(1)
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
             HStack(spacing: 2) {
                 ForEach(TelemetryDashboardStyle.allCases) { item in
@@ -78,9 +104,10 @@ struct TelemetryDashboardView: View {
                         }
                     } label: {
                         Text(item.shortTitle(isChinese: l10n.isChinese))
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1).fixedSize()
                             .foregroundStyle(selected ? .white : Color.white.opacity(0.46))
-                            .padding(.horizontal, 8).padding(.vertical, 3.5)
+                            .padding(.horizontal, 7).padding(.vertical, 3.5)
                             .background(Capsule().fill(selected ? Color.white.opacity(0.18) : .clear))
                     }
                     .buttonStyle(.plain)
@@ -305,7 +332,7 @@ struct TelemetryDashboardView: View {
     private func statCol(_ title: String, _ value: String, _ sub: String, valueColor: Color, valueSize: CGFloat = 12) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.system(size: 10, weight: .medium)).foregroundStyle(.white.opacity(0.45)).lineLimit(1)
-            Text(value).font(.system(size: valueSize, weight: .semibold, design: .monospaced)).foregroundStyle(valueColor).monospacedDigit()
+            Text(value).font(.system(size: valueSize, weight: .semibold, design: .monospaced)).foregroundStyle(valueColor).lineLimit(1).minimumScaleFactor(0.85).monospacedDigit()
             Text(sub).font(.system(size: 10, design: .monospaced)).foregroundStyle(.white.opacity(0.45)).lineLimit(1).monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)

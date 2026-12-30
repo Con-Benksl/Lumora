@@ -59,7 +59,7 @@ struct KeyCombination: Codable, Hashable {
 }
 
 enum ShortcutAction: String, CaseIterable, Codable {
-    case toggleNotch, closeNotch, selectPrevious, selectNext, enterSession, navigateBack, openSettings
+    case toggleNotch, closeNotch, selectPrevious, selectNext, enterSession, navigateBack, approvePermission, denyPermission, openSettings
 
     var displayName: String { localizedName(isChinese: false) }
 
@@ -70,8 +70,10 @@ enum ShortcutAction: String, CaseIterable, Codable {
         case .selectPrevious:  return isChinese ? "选择上一项" : "Select Previous"
         case .selectNext:      return isChinese ? "选择下一项" : "Select Next"
         case .enterSession:    return isChinese ? "打开当前会话" : "Open Session"
-        case .navigateBack:    return isChinese ? "返回首页" : "Go Back"
-        case .openSettings:    return isChinese ? "打开设置" : "Open Settings"
+        case .navigateBack:      return isChinese ? "返回首页" : "Go Back"
+        case .approvePermission: return isChinese ? "允许当前审批" : "Approve Permission"
+        case .denyPermission:    return isChinese ? "拒绝当前审批" : "Deny Permission"
+        case .openSettings:      return isChinese ? "打开设置" : "Open Settings"
         }
     }
 
@@ -83,6 +85,8 @@ enum ShortcutAction: String, CaseIterable, Codable {
         case .selectNext: return "chevron.down"
         case .enterSession: return "arrow.forward"
         case .navigateBack: return "arrow.uturn.left"
+        case .approvePermission: return "checkmark.shield"
+        case .denyPermission: return "xmark.shield"
         case .openSettings: return "gearshape"
         }
     }
@@ -97,8 +101,10 @@ enum ShortcutAction: String, CaseIterable, Codable {
         case .selectPrevious: return [k(35, ctrl), k(126), k(40)]
         case .selectNext:     return [k(45, ctrl), k(125), k(38)]
         case .enterSession:   return [k(36)]
-        case .navigateBack:   return [k(4, ctrl)]
-        case .openSettings:   return [k(43, cmd)]
+        case .navigateBack:      return [k(4, ctrl)]
+        case .approvePermission: return [k(36, cmd)]
+        case .denyPermission:    return [k(53, cmd)]
+        case .openSettings:      return [k(43, cmd)]
         }
     }
 }

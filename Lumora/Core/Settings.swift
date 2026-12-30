@@ -99,6 +99,7 @@ enum AppSettings {
     nonisolated static let notchAppearanceStyleKey = "notchAppearanceStyle"
     nonisolated static let telemetryDashboardStyleKey = "telemetryDashboardStyle"
     nonisolated static let musicEdgeGlowEnabledKey = "musicEdgeGlowEnabled"
+    nonisolated static let adaptiveMusicAuraEnabledKey = "adaptiveMusicAuraEnabled"
     nonisolated static let vibeGlowEnabledKey = "vibeGlowEnabled"
     nonisolated static let performanceMonitorEnabledKey = "performanceMonitorEnabled"
     nonisolated static let shortcutsKey = "lumora_shortcut_bindings"
@@ -116,6 +117,20 @@ enum AppSettings {
     nonisolated static let windsurfHooksEnabledKey = "windsurfHooksEnabled"
     nonisolated static let droidHooksEnabledKey = "droidHooksEnabled"
     nonisolated static let debugLogEnabledKey = "debugLogEnabled"
+    nonisolated static let webhookEnabledKey = "webhookEnabled"
+    nonisolated static let webhookURLKey = "webhookURL"
+    nonisolated static let webhookPresetKey = "webhookPreset"
+    nonisolated static let webhookApprovalDelaySecondsKey = "webhookApprovalDelaySeconds"
+    nonisolated static let webhookNotifyOnCompleteKey = "webhookNotifyOnComplete"
+    nonisolated static let webhookNotifyOnApprovalStallKey = "webhookNotifyOnApprovalStall"
+    nonisolated static let webhookNotifyOnActivityErrorKey = "webhookNotifyOnActivityError"
+    nonisolated static let dropShelfRetentionHoursKey = "dropShelfRetentionHours"
+    nonisolated static let dropShelfStorageKey = "lumora_drop_shelf_items"
+    nonisolated static let systemHUDEnabledKey = "systemHUDEnabled"
+    nonisolated static let healthAlertsEnabledKey = "healthAlertsEnabled"
+    nonisolated static let claudeLiveQuotaSyncEnabledKey = "claudeLiveQuotaSyncEnabled"
+    nonisolated static let antigravityLiveQuotaSyncEnabledKey = "antigravityLiveQuotaSyncEnabled"
+    nonisolated static let codexBarBridgeEnabledKey = "codexBarBridgeEnabled"
 
     nonisolated static func registerDefaults() {
         defaults.register(defaults: [
@@ -123,6 +138,7 @@ enum AppSettings {
             notchAppearanceStyleKey: NotchAppearanceStyle.geminiPlasma.rawValue,
             telemetryDashboardStyleKey: TelemetryDashboardStyle.bentoPulse.rawValue,
             musicEdgeGlowEnabledKey: true,
+            adaptiveMusicAuraEnabledKey: true,
             vibeGlowEnabledKey: true,
             performanceMonitorEnabledKey: true,
             autoInstallHooksKey: true,
@@ -137,6 +153,19 @@ enum AppSettings {
             windsurfHooksEnabledKey: true,
             droidHooksEnabledKey: true,
             debugLogEnabledKey: false,
+            webhookEnabledKey: false,
+            webhookURLKey: "",
+            webhookPresetKey: "generic",
+            webhookApprovalDelaySecondsKey: 30,
+            webhookNotifyOnCompleteKey: true,
+            webhookNotifyOnApprovalStallKey: true,
+            webhookNotifyOnActivityErrorKey: true,
+            dropShelfRetentionHoursKey: 24,
+            systemHUDEnabledKey: false,
+            healthAlertsEnabledKey: true,
+            claudeLiveQuotaSyncEnabledKey: false,
+            antigravityLiveQuotaSyncEnabledKey: true,
+            codexBarBridgeEnabledKey: false,
         ])
     }
 
@@ -209,5 +238,76 @@ enum AppSettings {
     nonisolated static var debugLogEnabled: Bool {
         get { defaults.bool(forKey: debugLogEnabledKey) }
         set { defaults.set(newValue, forKey: debugLogEnabledKey) }
+    }
+
+    nonisolated static var webhookEnabled: Bool {
+        get { defaults.bool(forKey: webhookEnabledKey) }
+        set { defaults.set(newValue, forKey: webhookEnabledKey) }
+    }
+
+    nonisolated static var webhookURL: String {
+        get { defaults.string(forKey: webhookURLKey) ?? "" }
+        set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: webhookURLKey) }
+    }
+
+    nonisolated static var webhookPresetRaw: String {
+        get { defaults.string(forKey: webhookPresetKey) ?? "generic" }
+        set { defaults.set(newValue, forKey: webhookPresetKey) }
+    }
+
+    nonisolated static var webhookApprovalDelaySeconds: Int {
+        get {
+            let val = defaults.integer(forKey: webhookApprovalDelaySecondsKey)
+            return val > 0 ? val : 30
+        }
+        set { defaults.set(max(5, newValue), forKey: webhookApprovalDelaySecondsKey) }
+    }
+
+    nonisolated static var webhookNotifyOnComplete: Bool {
+        get { defaults.bool(forKey: webhookNotifyOnCompleteKey) }
+        set { defaults.set(newValue, forKey: webhookNotifyOnCompleteKey) }
+    }
+
+    nonisolated static var webhookNotifyOnApprovalStall: Bool {
+        get { defaults.bool(forKey: webhookNotifyOnApprovalStallKey) }
+        set { defaults.set(newValue, forKey: webhookNotifyOnApprovalStallKey) }
+    }
+
+    nonisolated static var webhookNotifyOnActivityError: Bool {
+        get { defaults.bool(forKey: webhookNotifyOnActivityErrorKey) }
+        set { defaults.set(newValue, forKey: webhookNotifyOnActivityErrorKey) }
+    }
+
+    nonisolated static var dropShelfRetentionHours: Int {
+        get {
+            let v = defaults.integer(forKey: dropShelfRetentionHoursKey)
+            return v > 0 ? v : 24
+        }
+        set { defaults.set(max(1, newValue), forKey: dropShelfRetentionHoursKey) }
+    }
+
+    nonisolated static var systemHUDEnabled: Bool {
+        get { defaults.bool(forKey: systemHUDEnabledKey) }
+        set { defaults.set(newValue, forKey: systemHUDEnabledKey) }
+    }
+
+    nonisolated static var healthAlertsEnabled: Bool {
+        get { defaults.bool(forKey: healthAlertsEnabledKey) }
+        set { defaults.set(newValue, forKey: healthAlertsEnabledKey) }
+    }
+
+    nonisolated static var claudeLiveQuotaSyncEnabled: Bool {
+        get { defaults.bool(forKey: claudeLiveQuotaSyncEnabledKey) }
+        set { defaults.set(newValue, forKey: claudeLiveQuotaSyncEnabledKey) }
+    }
+
+    nonisolated static var antigravityLiveQuotaSyncEnabled: Bool {
+        get { defaults.bool(forKey: antigravityLiveQuotaSyncEnabledKey) }
+        set { defaults.set(newValue, forKey: antigravityLiveQuotaSyncEnabledKey) }
+    }
+
+    nonisolated static var codexBarBridgeEnabled: Bool {
+        get { defaults.bool(forKey: codexBarBridgeEnabledKey) }
+        set { defaults.set(newValue, forKey: codexBarBridgeEnabledKey) }
     }
 }

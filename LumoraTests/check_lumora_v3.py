@@ -109,6 +109,112 @@ def test_universal_bridge():
         assert received[4]["provider"] == "windsurf" and received[4]["event"] == "UserPromptSubmit"
 
 
+def test_live_activity_cli():
+    cli = ROOT / "scripts/lumora-activity.py"
+    assert cli.is_file(), "Missing scripts/lumora-activity.py"
+
+    with tempfile.TemporaryDirectory(prefix="lumora-activity-test-") as td:
+        sock_path = Path(td) / "activity.sock"
+        received = []
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(str(sock_path))
+        srv.listen(8)
+        srv.settimeout(0.2)
+        stop_flag = threading.Event()
+
+        def serve():
+            while not stop_flag.is_set():
+                try:
+                    conn, _ = srv.accept()
+                except socket.timeout:
+                    continue
+                data = b""
+                while True:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                conn.close()
+                if data.strip():
+                    received.append(json.loads(data.decode("utf-8")))
+
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        try:
+            subprocess.run(
+                ["python3", str(cli), "--socket", str(sock_path), "--id", "ci-1", "--title", "Swift Build", "--progress", "65", "--subtitle", "Linking"],
+                check=True,
+                timeout=5,
+            )
+            subprocess.run(
+                ["python3", str(cli), "--socket", str(sock_path), "--id", "ci-1", "--title", "Swift Build", "--status", "success", "--ttl", "5"],
+                check=True,
+                timeout=5,
+            )
+            subprocess.run(
+                ["python3", str(cli), "--socket", str(sock_path), "--id", "ci-1", "--dismiss"],
+                check=True,
+                timeout=5,
+            )
+        finally:
+            stop_flag.set()
+            t.join(timeout=2)
+            srv.close()
+
+        assert len(received) == 3, f"Expected 3 activity payloads, got {received}"
+        assert received[0]["type"] == "activity" and received[0]["progress"] == 0.65 and received[0]["status"] == "running"
+        assert received[1]["status"] == "success" and received[1]["ttl"] == 5.0
+        assert received[2]["status"] == "dismissed" and received[2]["id"] == "ci-1"
+
+
+def test_quota_cli():
+    cli = ROOT / "scripts/lumora-quota.py"
+    assert cli.is_file(), "Missing scripts/lumora-quota.py"
+
+    with tempfile.TemporaryDirectory(prefix="lumora-quota-test-") as td:
+        sock_path = Path(td) / "quota.sock"
+        received = []
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(str(sock_path))
+        srv.listen(4)
+        srv.settimeout(0.2)
+        stop_flag = threading.Event()
+
+        def serve():
+            while not stop_flag.is_set():
+                try:
+                    conn, _ = srv.accept()
+                except socket.timeout:
+                    continue
+                data = b""
+                while True:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                conn.close()
+                if data.strip():
+                    received.append(json.loads(data.decode("utf-8")))
+
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        try:
+            subprocess.run(
+                ["python3", str(cli), "--socket", str(sock_path), "--provider", "cursor", "--plan", "Pro", "--primary", "48", "--primary-label", "Mo"],
+                check=True,
+                timeout=5,
+            )
+        finally:
+            stop_flag.set()
+            t.join(timeout=2)
+            srv.close()
+
+        assert len(received) == 1
+        assert received[0]["type"] == "quota" and received[0]["provider"] == "cursor" and received[0]["primary"]["used_percent"] == 48.0
+
+
 if __name__ == "__main__":
     test_universal_bridge()
-    print("Lumora 3.0.0 integration checks OK (universal bridge, fail-open, 10-agent contracts)")
+    test_live_activity_cli()
+    test_quota_cli()
+    print("Lumora 3.0.0 integration checks OK (universal bridge, fail-open, 10-agent + live activity + quota contracts)")

@@ -89,7 +89,8 @@ final class ShortcutManager {
             guard NSApp.modalWindow == nil, NSApp.keyWindow is NotchPanel else { return event }
 
             let combo = KeyCombination.from(event: event)
-            if combo.keyCode == 53 {
+            let hasModifiers = (combo.flags.rawValue & KeyCombination.relevantModifierMask) != 0
+            if combo.keyCode == 53 && !hasModifiers {
                 NotificationCenter.default.post(name: .shortcutAction, object: ShortcutAction.closeNotch)
                 return nil
             }

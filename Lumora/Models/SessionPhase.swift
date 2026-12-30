@@ -11,6 +11,28 @@ struct PermissionContext: Sendable {
     let toolInput: [String: AnyCodable]?
     let receivedAt: Date
 
+    nonisolated var rawCommandOrPath: String? {
+        guard let input = toolInput else { return nil }
+        switch ToolKind.classify(toolName) {
+        case .bash:
+            if let cmd = input["command"]?.value as? String, !cmd.isEmpty { return cmd }
+        case .write, .edit, .read:
+            if let path = (input["file_path"]?.value as? String) ?? (input["path"]?.value as? String), !path.isEmpty {
+                return path
+            }
+        default:
+            break
+        }
+        for key in ["command", "file_path", "path", "query", "pattern", "url"] {
+            if let str = input[key]?.value as? String, !str.isEmpty { return str }
+        }
+        return nil
+    }
+
+    nonisolated var riskAssessment: CommandRiskAssessment {
+        CommandRiskAnalyzer.assess(permission: self)
+    }
+
     nonisolated var formattedInput: String? {
         guard let input = toolInput else { return nil }
         switch ToolKind.classify(toolName) {
