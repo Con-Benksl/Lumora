@@ -24,7 +24,9 @@ Developer Command Center expansion — adding 4-provider AI subscription quota &
 
 Download `Lumora-3.1.0.dmg` from the GitHub release, open it, and drag `Lumora.app` to `Applications`.
 
-This build is ad-hoc signed and not notarized. On first launch, Control-click `Lumora.app`, choose **Open**, and confirm.
+This build is ad-hoc signed and not notarized with a paid Apple Developer ID. On macOS 15+, if Gatekeeper displays *"Apple could not verify Lumora.app"*, use either method:
+- **System Settings**: Click **Done** → open **System Settings → Privacy & Security** → scroll down and click **Open Anyway** next to `Lumora.app`.
+- **Terminal**: Run `xattr -cr /Applications/Lumora.app`, then launch `Lumora.app` normally.
 
 ## 3.0.0
 

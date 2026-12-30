@@ -17,9 +17,16 @@
 
 ## 安装与运行
 
-- 支持 macOS 15.6 及以上版本。
-- 前往 [GitHub Releases](https://github.com/Con-Benksl/Lumora/releases) 下载 `Lumora-3.1.0.dmg`，打开后将 `Lumora.app` 拖入 `应用程序` 文件夹。
-- 由于发行包采用本地临时签名（ad-hoc），首次打开请右键 `Lumora.app` → 选择「打开」确认即可。
+- 支持 macOS 15.6 及以上版本（Apple Silicon / Intel）。
+- 前往 [GitHub Releases](https://github.com/Con-Benksl/Lumora/releases) 下载 `Lumora-3.1.0.dmg`，打开后将 `Lumora.app` 拖入 `应用程序（Applications）` 文件夹。
+- **首次打开遇到“未打开 Lumora.app / Apple 无法验证”提示怎么办？**
+  由于开源版本采用本地临时签名（ad-hoc），未经过付费 Apple 开发者公证，macOS 15+ 会拦截首次打开（仅显示「完成」和「移到废纸篓」）。任选以下一种方式即可正常启动：
+  1. **系统设置放行（推荐）**：弹窗点击 **「完成」**（不要点移到废纸篓）→ 打开 **系统设置 → 隐私与安全性** → 向下滚动找到“已阻止使用 Lumora.app”提示 → 点击 **「仍要打开」** 并输入密码/指纹确认。
+  2. **终端一行命令**：将 `Lumora.app` 拖入 `应用程序` 后，在终端执行：
+     ```bash
+     xattr -cr /Applications/Lumora.app
+     ```
+     执行完毕后即可直接双击打开。
 
 ## 开源协议
 

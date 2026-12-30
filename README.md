@@ -19,7 +19,13 @@ A lightweight, pure-Swift macOS Dynamic Island for the MacBook notch — bringin
 
 - macOS 15.6 or later (Apple Silicon / Intel)
 - Download `Lumora-3.1.0.dmg` from [GitHub Releases](https://github.com/Con-Benksl/Lumora/releases), open it, and drag `Lumora.app` to `Applications`.
-- Because builds are ad-hoc signed, Control-click `Lumora.app` → **Open** on first launch.
+- **First Launch (Ad-hoc Signed Build)**: Because Lumora is not notarized with a paid Apple Developer ID, macOS 15+ will show *"Apple could not verify Lumora.app is free of malware"* (`Done` / `Move to Trash`). Use either method to open it:
+  1. **System Settings (GUI)**: Click **Done** (do not move to Trash) → open **System Settings → Privacy & Security** → scroll to the **Security** section → click **Open Anyway** next to `Lumora.app` and confirm.
+  2. **Terminal (One-liner)**: After dragging `Lumora.app` into `/Applications`, run:
+     ```bash
+     xattr -cr /Applications/Lumora.app
+     ```
+     Then open `Lumora.app` normally.
 
 ## Development and AI disclosure
 
