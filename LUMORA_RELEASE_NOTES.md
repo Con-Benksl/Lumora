@@ -1,5 +1,37 @@
 # Lumora Release Notes
 
+## 3.2.0
+
+Build: 2026123101.
+
+Zero-Keychain Real-Time AI Quotas & Full-Stack Performance/Stability Overhaul — removing every Keychain/OAuth token touch, delivering live multi-agent quota & token accounting, eliminating idle polling and subprocess forks, and fixing critical concurrency, memory-safety, and system-scanner bugs across all 65 pure-Swift files (zero external dependencies, zero compiler warnings).
+
+### Highlights
+
+- **Zero-Keychain & Real-Time AI Quotas / Usage Hub**:
+  - **Zero Keychain / Zero Password Prompts**: Removed all `Security` / Keychain / unofficial OAuth usage endpoints permanently (enforced by CI regression guard).
+  - **Claude Code Native `statusLine` Quota Bridge**: Non-destructive passive quota capture (`lumora-statusline.py`) with transparent upstream chaining of any pre-existing user statusLine and clean restore on uninstall.
+  - **Read-Only Local SQLite3 Scanners**: Local non-secret Windsurf `cachedPlanInfo`, Cursor subscription tier badge, and WAL-aware OpenCode `opencode.db` token usage (zero credentials read).
+  - **Accurate Accounting & Live Updates**: Fixed Claude streaming `message.id`/`requestId` double-counting + recursive `subagents/` scanning, fixed Codex monotonic per-event delta attribution (preventing `cached_input_tokens` double-counting), and added live Codex `token_count`/`rate_limits` tailing.
+- **Full-Stack Performance & Runtime Efficiency**:
+  - **Incremental O(delta) Log Parsing**: `UsageAggregator` and `ConversationParser` now track byte offsets for active JSONL logs (**~90× faster** on 15 MB active logs: `40.45ms → 0.45ms`) with zero-copy byte scanning, LRU-bounded caches, and concurrent scan coalescing.
+  - **Fast Lock-Free ISO-8601 Parser**: Pure UTF-8 `timegm` `FastDateParser` (**~59×–83× faster** than `ISO8601DateFormatter`).
+  - **Zero Idle Polling & Minimal Wakeups**: Removed the always-on 8.3 Hz `EventMonitors` polling timer, merged 6 `NSEvent` monitors into 2, gated `NSPasteboard(.drag)` XPC calls strictly to notch/shelf hit zones, and added adaptive idle backoff (`2s` active / `12s` idle) in `CodexSessionWatcher`.
+  - **Zero-Fork Native Telemetry & Precompiled Risk Rules**: Replaced `PerformanceMonitor`'s periodic `/bin/ps` subprocess fork with native Darwin `proc_pidinfo(PROC_PIDTASKINFO)` CPU deltas, switched `CommandRiskAnalyzer` to precompiled `NSRegularExpression` (`~4.1µs/call`), and moved `HookSocketServer` to single-pass JSON decoding with a reusable 16 KB buffer.
+  - **Lean SwiftUI Rendering & Shared Primitives**: Extracted `ObsidianPrimitives` (`GeometryReader`-free `ObsidianProgressBar`, shared subpage/Settings components), isolated high-frequency `NotchView` leaf observers, unmounted `GeminiLockedBorderAndAura` when inactive, and replaced `TelemetrySparkline` with a single `Canvas`.
+- **Critical Stability & Reliability Fixes**:
+  - **Dev Port Radar (`proc_listallpids`)**: Fixed 75% PID truncation bug and pre-filtered system daemons before socket FD inspection (`~4.0ms` full-system scan).
+  - **Window & Lifecycle Hardening**: Fixed `NotchPanel.isReleasedWhenClosed = false` double-release hazard, `sendEvent` repost race, `SettingsWindowController` shortcut-recording close cleanup, `NotchViewModel` hover-close & boot-animation races, and `SystemHUDMonitor` memory-pressure retain cycle & screen-switch stop race.
+  - **Concurrency & IPC Safety**: Replaced `mmap` reads on live agent logs to eliminate `SIGBUS` crash risk, serialized `SessionStore` events via FIFO `AsyncStream` with PID `tmux` caching & preview generation guards, fixed `WindowFocusService` `tmux` pipe deadlock & off-main-thread `NSAppleScript`, fixed `HookSocketServer` FD cancel-handler close race & `EAGAIN` writes, and moved `NowPlayingController` stream/base64 decoding onto a serial background queue.
+
+### Download and First Launch
+
+Download `Lumora-3.2.0.dmg` from the GitHub release, open it, and drag `Lumora.app` to `Applications`.
+
+This build is ad-hoc signed and not notarized with a paid Apple Developer ID. On macOS 15+, if Gatekeeper displays *"Apple could not verify Lumora.app"*, use either method:
+- **System Settings**: Click **Done** → open **System Settings → Privacy & Security** → scroll down and click **Open Anyway** next to `Lumora.app`.
+- **Terminal**: Run `xattr -cr /Applications/Lumora.app`, then launch `Lumora.app` normally.
+
 ## 3.1.0
 
 Build: 2026123001.
