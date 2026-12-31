@@ -187,13 +187,8 @@ struct GeminiLockedBorderAndAura: View {
 
     var body: some View {
         Group {
-            if auraVisible {
-                auraLayers
-                    .mask(verticalFadeMask)
-                    .opacity(isBreathing ? 0.80 : 1.0)
-                    .animation(isBreathing ? .easeInOut(duration: 2.0).repeatForever(autoreverses: true) : .default, value: isBreathing)
-                    .padding(-glowPadding)
-                    .transition(.opacity.animation(reduceMotion ? nil : .easeOut(duration: 0.22)))
+            if style != .pureBlack {
+                auraContent
             }
         }
         .allowsHitTesting(false)
@@ -205,6 +200,16 @@ struct GeminiLockedBorderAndAura: View {
             if newStyle != .pureBlack { preserveRibbonMask = (newStyle == .prismRibbon) }
         }
         .onChange(of: shouldAnimate) { _, active in syncMotion(active) }
+    }
+
+    private var auraContent: some View {
+        auraLayers
+            .mask(verticalFadeMask)
+            .opacity(auraVisible ? 1 : 0)
+            .animation(reduceMotion ? nil : (auraVisible ? .easeOut(duration: 0.28) : .easeOut(duration: 0.14)), value: auraVisible)
+            .opacity(isBreathing ? 0.80 : 1.0)
+            .animation(isBreathing ? .easeInOut(duration: 2.0).repeatForever(autoreverses: true) : .default, value: isBreathing)
+            .padding(-glowPadding)
     }
 
     private var auraLayers: some View {
