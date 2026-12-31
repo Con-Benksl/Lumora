@@ -6,6 +6,8 @@
 import AppKit
 
 class NotchPanel: NSPanel {
+    private var isRepostingOutsideClick = false
+
     override init(contentRect: NSRect, styleMask: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool) {
         super.init(contentRect: contentRect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isFloatingPanel = true
@@ -20,7 +22,7 @@ class NotchPanel: NSPanel {
         level = .mainMenu + 3
         allowsToolTipsWhenApplicationIsInactive = true
         ignoresMouseEvents = true
-        isReleasedWhenClosed = true
+        isReleasedWhenClosed = false
         acceptsMouseMovedEvents = false
     }
 
@@ -28,18 +30,30 @@ class NotchPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     override func sendEvent(_ event: NSEvent) {
-        if [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp].contains(event.type),
+        if !isRepostingOutsideClick,
+           [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp].contains(event.type),
            let contentView, contentView.hitTest(event.locationInWindow) == nil {
             let screenLocation = convertPoint(toScreen: event.locationInWindow)
+            let previousIgnores = ignoresMouseEvents
+            isRepostingOutsideClick = true
             ignoresMouseEvents = true
-            DispatchQueue.main.async { [weak self] in self?.repostMouseEvent(event, at: screenLocation) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.repostMouseEvent(event, at: screenLocation)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.isRepostingOutsideClick = false
+                    if event.type != .leftMouseDown {
+                        self.ignoresMouseEvents = previousIgnores
+                    }
+                }
+            }
             return
         }
         super.sendEvent(event)
     }
 
     private func repostMouseEvent(_ event: NSEvent, at screenLocation: NSPoint) {
-        // CGEvent coordinates use the primary display's (screens[0]) top-left origin across all monitors.
         guard let primary = NSScreen.screens.first ?? NSScreen.main else { return }
         let cgPoint = CGPoint(x: screenLocation.x, y: primary.frame.height - screenLocation.y)
         let mapping: [NSEvent.EventType: (CGEventType, CGMouseButton)] = [

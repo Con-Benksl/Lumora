@@ -2,26 +2,27 @@
 //  SessionListOrganizer.swift
 //  Lumora
 //
-//  Deterministic pure-Swift sorting, attention filtering, and project/subagent
-//  grouping for concurrent AI coding agent sessions.
-//
 
 import Foundation
 
 nonisolated enum SessionFilterMode: String, CaseIterable, Equatable, Sendable {
-    case all
-    case attentionOnly
+    case all, attentionOnly
 }
 
-struct SessionProjectGroup: Equatable, Identifiable, Sendable {
+nonisolated struct SessionProjectGroup: Equatable, Identifiable, Sendable {
     let id: String
     let projectName: String
     let sessions: [SessionState]
 
-    nonisolated var leadSession: SessionState { sessions[0] }
-    nonisolated var hasPendingApproval: Bool { sessions.contains { $0.phase.isWaitingForApproval || $0.phase.isWaitingForTerminalApproval } }
-    nonisolated var workingCount: Int { sessions.filter { $0.phase.isWorking }.count }
-    nonisolated var attentionCount: Int { sessions.filter { $0.needsAttention || $0.phase.isWorking }.count }
+    var hasPendingApproval: Bool {
+        sessions.contains { $0.phase.isWaitingForApproval || $0.phase.isWaitingForTerminalApproval }
+    }
+
+    var workingCount: Int {
+        var count = 0
+        for s in sessions where s.phase.isWorking { count += 1 }
+        return count
+    }
 }
 
 nonisolated enum SessionListOrganizer {
@@ -46,18 +47,16 @@ nonisolated enum SessionListOrganizer {
         }
     }
 
-    static func filter(_ sessions: [SessionState], mode: SessionFilterMode) -> [SessionState] {
-        let sorted = sort(sessions)
+    static func filter(_ sessions: [SessionState], mode: SessionFilterMode, presorted: Bool = false) -> [SessionState] {
+        let sorted = presorted ? sessions : sort(sessions)
         switch mode {
-        case .all:
-            return sorted
-        case .attentionOnly:
-            return sorted.filter { $0.needsAttention || $0.phase.isWorking }
+        case .all: return sorted
+        case .attentionOnly: return sorted.filter { $0.needsAttention || $0.phase.isWorking }
         }
     }
 
-    static func groupByProject(_ sessions: [SessionState]) -> [SessionProjectGroup] {
-        let sorted = sort(sessions)
+    static func groupByProject(_ sessions: [SessionState], presorted: Bool = false) -> [SessionProjectGroup] {
+        let sorted = presorted ? sessions : sort(sessions)
         var order: [String] = []
         var buckets: [String: [SessionState]] = [:]
         var names: [String: String] = [:]
@@ -82,21 +81,21 @@ nonisolated enum SessionListOrganizer {
     }
 
     static func hasMultiSessionProject(in sessions: [SessionState]) -> Bool {
-        var counts: [String: Int] = [:]
+        var seen = Set<String>()
+        seen.reserveCapacity(sessions.count)
         for s in sessions {
             let key = normalizedProjectKey(cwd: s.cwd, fallbackName: s.projectName)
-            let next = (counts[key] ?? 0) + 1
-            if next >= 2 { return true }
-            counts[key] = next
+            if !seen.insert(key).inserted { return true }
         }
         return false
     }
 
     private static func normalizedProjectKey(cwd: String, fallbackName: String) -> String {
         let trimmed = cwd.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            return URL(fileURLWithPath: trimmed).standardizedFileURL.path
+        guard !trimmed.isEmpty else { return fallbackName.lowercased() }
+        if !trimmed.contains("/..") && !trimmed.contains("/./") && !trimmed.hasSuffix("/") {
+            return trimmed
         }
-        return fallbackName.lowercased()
+        return (trimmed as NSString).standardizingPath
     }
 }

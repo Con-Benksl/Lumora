@@ -11,6 +11,7 @@ class NotchWindowController: NSWindowController {
     let viewModel: NotchViewModel
     private var cancellables = Set<AnyCancellable>()
     private var observers: [NSObjectProtocol] = []
+    private var bootWorkItem: DispatchWorkItem?
 
     init(screen: NSScreen, animateOnLaunch: Bool = true) {
         let screenFrame = screen.frame
@@ -57,27 +58,20 @@ class NotchWindowController: NSWindowController {
             .store(in: &cancellables)
 
         viewModel.$status
-            .receive(on: DispatchQueue.main)
             .sink { [weak notchWindow, weak viewModel] status in
                 switch status {
                 case .opened:
-                    // Only steal keyboard focus on explicit click or keyboard trigger (never on hover/boot/notification)
                     if let reason = viewModel?.openReason, reason == .click || reason == .keyboard {
                         NSApp.activate(ignoringOtherApps: false)
                         notchWindow?.makeKey()
                     }
-                case .closed, .popping:
+                case .closed:
                     notchWindow?.resignKey()
                 }
             }
             .store(in: &cancellables)
 
-        ShortcutManager.shared.contentTypeProvider = { [weak viewModel] in
-            guard let viewModel, viewModel.status == .opened else { return .home }
-            return viewModel.contentType
-        }
         ShortcutManager.shared.startLocalMonitor()
-        ShortcutManager.shared.registerGlobalHotkey()
 
         observers.append(NotificationCenter.default.addObserver(
             forName: .globalToggleNotch, object: nil, queue: .main
@@ -93,13 +87,27 @@ class NotchWindowController: NSWindowController {
         })
 
         if animateOnLaunch {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            let item = DispatchWorkItem { [weak self] in
                 self?.viewModel.performBootAnimation()
             }
+            bootWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: item)
         }
     }
 
-    deinit {
+    func teardown() {
+        bootWorkItem?.cancel()
+        bootWorkItem = nil
+        cancellables.removeAll()
+        for token in observers { NotificationCenter.default.removeObserver(token) }
+        observers.removeAll()
+        viewModel.teardown()
+        window?.orderOut(nil)
+        window?.close()
+    }
+
+    isolated deinit {
+        bootWorkItem?.cancel()
         for token in observers { NotificationCenter.default.removeObserver(token) }
     }
 

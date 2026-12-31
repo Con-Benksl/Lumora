@@ -55,14 +55,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         if let token = screenSelectionObserver { NotificationCenter.default.removeObserver(token) }
         screenSelectionObserver = nil
+        screenObserver?.stopObserving()
         screenObserver = nil
+        windowManager?.teardown()
+        windowManager = nil
+        SystemHUDMonitor.shared.stop()
+        ShortcutManager.shared.shutdown()
+        EventMonitors.shared.stop()
+        AppDelegate.shared = nil
     }
 
     private func ensureSingleInstance() -> Bool {
         let bundleID = Bundle.main.bundleIdentifier ?? "com.conbenksl.lumora"
-        let running = NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier == bundleID }
-        if running.count > 1 {
-            running.first(where: { $0.processIdentifier != getpid() })?.activate()
+        let myPid = getpid()
+        let others = NSWorkspace.shared.runningApplications.filter {
+            $0.bundleIdentifier == bundleID && !$0.isTerminated && $0.processIdentifier != myPid
+        }
+        if let existing = others.first {
+            existing.activate()
             return false
         }
         return true

@@ -21,12 +21,11 @@ struct MusicCardView: View {
     @State private var lastSwipeAt: Date = .distantPast
     @State private var swipeAccumX: CGFloat = 0
     @State private var gestureHintIcon: String?
+    @State private var gestureHintToken: UUID = UUID()
 
     private var eqColors: [Color] {
-        if adaptiveAuraEnabled, let palette = musicManager.adaptivePalette {
-            return palette.equalizerColors
-        }
-        return [ObsidianTheme.geminiBlue, ObsidianTheme.geminiViolet, ObsidianTheme.geminiPink]
+        (adaptiveAuraEnabled ? musicManager.adaptivePalette?.equalizerColors : nil)
+            ?? [ObsidianTheme.geminiBlue, ObsidianTheme.geminiViolet, ObsidianTheme.geminiPink]
     }
 
     var body: some View {
@@ -36,8 +35,7 @@ struct MusicCardView: View {
         .overlay(alignment: .topTrailing) {
             if let icon = gestureHintIcon {
                 Image(systemName: icon)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
                     .padding(.horizontal, 7).padding(.vertical, 3)
                     .background(ObsidianTheme.geminiViolet.opacity(0.65), in: Capsule())
                     .transition(.opacity.combined(with: .scale(scale: 0.85)))
@@ -47,6 +45,12 @@ struct MusicCardView: View {
         .onHover { isHoveringCard = $0 }
         .onAppear { installKeyMonitor(); installScrollMonitor() }
         .onDisappear { removeKeyMonitor(); removeScrollMonitor() }
+        .task(id: gestureHintToken) {
+            guard gestureHintIcon != nil else { return }
+            try? await Task.sleep(for: .milliseconds(650))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) { gestureHintIcon = nil }
+        }
     }
 
     private var plasmaFullLayout: some View {
@@ -102,38 +106,18 @@ struct MusicCardView: View {
 
     private func artworkHero(size: CGFloat, radius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let glowColor = musicManager.adaptivePalette?.primaryColor ?? ObsidianTheme.geminiViolet
         return Button(action: onOpenSourceApp) {
-            ZStack {
-                Group {
-                    if let image = musicManager.albumArt {
-                        Image(nsImage: image).resizable().scaledToFill()
-                    } else {
-                        shape.fill(ObsidianTheme.geminiLinear)
-                    }
-                }
-                .frame(width: size, height: size).clipShape(shape)
-                .blur(radius: 12).opacity(musicManager.playbackState.isPlaying ? 0.54 : 0.25).scaleEffect(1.06)
-
-                ZStack(alignment: .bottomTrailing) {
-                    Group {
-                        if let image = musicManager.albumArt {
-                            Image(nsImage: image).resizable().scaledToFill()
-                        } else {
-                            ZStack {
-                                LinearGradient(colors: [ObsidianTheme.geminiBlue.opacity(0.45), ObsidianTheme.geminiViolet.opacity(0.55), ObsidianTheme.geminiPink.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                                Image(systemName: musicManager.fallbackSymbolName).font(.system(size: size * 0.34, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
-                            }
-                        }
-                    }
+            ZStack(alignment: .bottomTrailing) {
+                artworkImage(size: size)
                     .frame(width: size, height: size).clipShape(shape)
                     .overlay(shape.strokeBorder(.white.opacity(0.24), lineWidth: 0.7))
-                    .shadow(color: .black.opacity(0.5), radius: 8, y: 4)
+                    .shadow(color: glowColor.opacity(musicManager.playbackState.isPlaying ? 0.50 : 0.22), radius: 10, y: 3)
 
-                    if let icon = musicManager.sourceApp?.icon {
-                        Image(nsImage: icon).resizable().scaledToFit().frame(width: 14, height: 14)
-                            .padding(2).background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-                            .padding(2.5)
-                    }
+                if let icon = musicManager.sourceApp?.icon {
+                    Image(nsImage: icon).resizable().scaledToFit().frame(width: 14, height: 14)
+                        .padding(2).background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                        .padding(2.5)
                 }
             }
             .frame(width: size, height: size)
@@ -143,6 +127,19 @@ struct MusicCardView: View {
         .buttonStyle(TactileScaleButtonStyle())
         .onHover { isHoveringArtwork = $0 }
         .help("\(l10n.t("打开", "Open")) \(musicManager.sourceApp?.displayName ?? "Music") (⌃O)")
+    }
+
+    @ViewBuilder
+    private func artworkImage(size: CGFloat) -> some View {
+        if let image = musicManager.albumArt {
+            Image(nsImage: image).resizable().scaledToFill()
+        } else {
+            ZStack {
+                LinearGradient(colors: [ObsidianTheme.geminiBlue.opacity(0.45), ObsidianTheme.geminiViolet.opacity(0.55), ObsidianTheme.geminiPink.opacity(0.45)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Image(systemName: musicManager.fallbackSymbolName).font(.system(size: size * 0.34, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
+            }
+        }
     }
 
     private func progressRail(showTimestamps: Bool) -> some View {
@@ -159,10 +156,8 @@ struct MusicCardView: View {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.14)).frame(height: barHeight)
-                        GeminiFlowingRibbonView(isAnimating: musicManager.playbackState.isPlaying)
+                        Capsule().fill(ObsidianTheme.geminiLinear)
                             .frame(width: max(0, geo.size.width * fraction), height: barHeight)
-                            .clipShape(Capsule())
-                            .shadow(color: ObsidianTheme.geminiViolet.opacity(0.55), radius: 4)
                     }
                     .frame(maxHeight: .infinity, alignment: .center)
                     .contentShape(Rectangle())
@@ -196,6 +191,7 @@ struct MusicCardView: View {
     private func formatTime(_ time: TimeInterval) -> String { let s = max(Int(time.rounded()), 0); return String(format: "%d:%02d", s / 60, s % 60) }
 
     private func installKeyMonitor() {
+        removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak musicManager] event in
             guard let musicManager, musicManager.isVisible, NSApp.keyWindow is NotchPanel else { return event }
             if let r = event.window?.firstResponder, r.isKind(of: NSTextView.self) || r.isKind(of: NSTextField.self) { return event }
@@ -216,50 +212,34 @@ struct MusicCardView: View {
 
     private func installScrollMonitor() {
         removeScrollMonitor()
-        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            guard isHoveringCard, musicManager.isVisible else { return event }
-            let dx = event.scrollingDeltaX
-            let dy = event.scrollingDeltaY
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak musicManager] event in
+            guard let musicManager, isHoveringCard, musicManager.isVisible else { return event }
+            let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
 
-            // Horizontal trackpad/mouse swipe over the music card switches tracks
             if abs(dx) > abs(dy) * 1.4, abs(dx) > 1.5 {
                 let now = Date()
                 if now.timeIntervalSince(lastSwipeAt) > 0.55 {
                     swipeAccumX += dx
                     if abs(swipeAccumX) >= 28 {
                         let goNext = swipeAccumX < 0
-                        swipeAccumX = 0
-                        lastSwipeAt = now
-                        if goNext {
-                            musicManager.nextTrack()
-                            flashGestureHint("forward.fill")
-                        } else {
-                            musicManager.previousTrack()
-                            flashGestureHint("backward.fill")
-                        }
+                        swipeAccumX = 0; lastSwipeAt = now
+                        if goNext { musicManager.nextTrack(); flashGestureHint("forward.fill") }
+                        else { musicManager.previousTrack(); flashGestureHint("backward.fill") }
                     }
                 }
                 return nil
             }
-
-            // Vertical wheel over the progress rail scrubs +/- 5s
             if isHoveringTrack, abs(dy) > 1.5 {
                 let duration = musicManager.playbackState.duration
                 guard duration > 0 else { return event }
                 let now = Date()
                 if now.timeIntervalSince(lastSwipeAt) > 0.14 {
                     lastSwipeAt = now
-                    let current = displayedElapsedTime(at: now)
-                    let delta: TimeInterval = dy > 0 ? 5.0 : -5.0
-                    let target = min(max(0, current + delta), duration)
-                    musicManager.seekTo(target)
+                    musicManager.seekTo(min(max(0, displayedElapsedTime(at: now) + (dy > 0 ? 5.0 : -5.0)), duration))
                 }
                 return nil
             }
-
-            if event.phase == .ended || event.phase == .cancelled {
-                swipeAccumX = 0
-            }
+            if event.phase == .ended || event.phase == .cancelled { swipeAccumX = 0 }
             return event
         }
     }
@@ -270,10 +250,6 @@ struct MusicCardView: View {
 
     private func flashGestureHint(_ symbol: String) {
         withAnimation(.easeOut(duration: 0.16)) { gestureHintIcon = symbol }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
-            if gestureHintIcon == symbol {
-                withAnimation(.easeOut(duration: 0.2)) { gestureHintIcon = nil }
-            }
-        }
+        gestureHintToken = UUID()
     }
 }

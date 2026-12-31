@@ -2,9 +2,6 @@
 //  DropShelfStore.swift
 //  Lumora
 //
-//  Pure-Swift temporary Notch Drop Shelf manager with single-shot auto-expiry,
-//  native AirDrop sharing, Finder reveal, drag-out URLs, and @path formatting for AI agents.
-//
 
 import AppKit
 import Combine
@@ -25,15 +22,14 @@ nonisolated struct DropShelfItem: Codable, Equatable, Identifiable, Sendable {
 }
 
 nonisolated enum DropShelfFormatter {
-    private static let needsQuotingChars = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'`$&;()[]{}*?<>|"))
+    private static let needsQuotingChars = CharacterSet.whitespacesAndNewlines
+        .union(CharacterSet(charactersIn: "\"'`$&;()[]{}*?<>|"))
 
-    /// Formats a file path as an AI-agent-friendly `@path` reference (Claude Code / Codex / Cursor / Gemini CLI).
     static func formatAtReference(path: String) -> String {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         if trimmed.rangeOfCharacter(from: needsQuotingChars) != nil {
-            let escaped = trimmed.replacingOccurrences(of: "\"", with: "\\\"")
-            return "@\"\(escaped)\""
+            return "@\"\(trimmed.replacingOccurrences(of: "\"", with: "\\\""))\""
         }
         return "@\(trimmed)"
     }
@@ -46,12 +42,8 @@ nonisolated enum DropShelfFormatter {
         if isDirectory { return "DIR" }
         if bytes <= 0 { return "0 B" }
         let units = ["B", "KB", "MB", "GB"]
-        var value = Double(bytes)
-        var idx = 0
-        while value >= 1024 && idx < units.count - 1 {
-            value /= 1024
-            idx += 1
-        }
+        var value = Double(bytes), idx = 0
+        while value >= 1024 && idx < units.count - 1 { value /= 1024; idx += 1 }
         if idx == 0 { return "\(Int(value)) B" }
         return value >= 10 ? String(format: "%.0f %@", value, units[idx]) : String(format: "%.1f %@", value, units[idx])
     }
@@ -60,62 +52,52 @@ nonisolated enum DropShelfFormatter {
 @MainActor
 final class DropShelfStore: ObservableObject {
     static let shared = DropShelfStore()
-
     private static let maxItems = 24
+    private static let encoder = JSONEncoder()
+    private static let decoder = JSONDecoder()
 
     @Published private(set) var items: [DropShelfItem] = []
 
     private var expiryTask: Task<Void, Never>?
     private var iconCache: [String: NSImage] = [:]
 
-    private init() {
-        loadPersisted()
-    }
+    private init() { loadPersisted() }
 
     func icon(for item: DropShelfItem) -> NSImage {
         if let cached = iconCache[item.path] { return cached }
         let img = NSWorkspace.shared.icon(forFile: item.path)
         img.size = NSSize(width: 24, height: 24)
-        if iconCache.count > 64 { iconCache.removeAll() }
+        if iconCache.count >= 64, let firstKey = iconCache.keys.first { iconCache.removeValue(forKey: firstKey) }
         iconCache[item.path] = img
         return img
     }
 
     @discardableResult
     func addFiles(_ urls: [URL], now: Date = Date(), retentionHours: Int? = nil) -> Int {
-        let hours = max(1, retentionHours ?? AppSettings.dropShelfRetentionHours)
-        let expiresAt = now.addingTimeInterval(TimeInterval(hours) * 3600)
+        let expiresAt = now.addingTimeInterval(TimeInterval(max(1, retentionHours ?? AppSettings.dropShelfRetentionHours)) * 3600)
         let fm = FileManager.default
         var added = 0
-        var next = items.filter { $0.expiresAt > now && fm.fileExists(atPath: $0.path) }
+        var next = activeItems(from: items, now: now)
 
-        for rawURL in urls {
-            guard rawURL.isFileURL else { continue }
+        for rawURL in urls where rawURL.isFileURL {
             let standardized = rawURL.standardizedFileURL
             let path = standardized.path
             guard !path.isEmpty, fm.fileExists(atPath: path) else { continue }
-
             let vals = try? standardized.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
-            let isDir = vals?.isDirectory ?? false
-            let size = Int64(vals?.fileSize ?? 0)
             let item = DropShelfItem(
-                id: path,
-                path: path,
+                id: path, path: path,
                 fileName: standardized.lastPathComponent.isEmpty ? path : standardized.lastPathComponent,
-                fileSizeBytes: size,
-                isDirectory: isDir,
-                addedAt: now,
-                expiresAt: expiresAt
+                fileSizeBytes: Int64(vals?.fileSize ?? 0), isDirectory: vals?.isDirectory ?? false,
+                addedAt: now, expiresAt: expiresAt
             )
             next.removeAll { $0.path == path }
             next.insert(item, at: 0)
             added += 1
         }
 
-        if next.count > Self.maxItems {
-            next = Array(next.prefix(Self.maxItems))
-        }
+        if next.count > Self.maxItems { next = Array(next.prefix(Self.maxItems)) }
         items = next
+        pruneIconCache()
         persist()
         rescheduleExpiry(now: now)
         return added
@@ -136,27 +118,23 @@ final class DropShelfStore: ObservableObject {
                 let resolved: URL?
                 if let url = item as? URL {
                     resolved = url
-                } else if let data = item as? Data, let str = String(data: data, encoding: .utf8) {
-                    resolved = URL(string: str)
+                } else if let data = item as? Data {
+                    resolved = URL(dataRepresentation: data, relativeTo: nil)
+                        ?? String(data: data, encoding: .utf8).flatMap { URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 } else if let str = item as? String {
-                    resolved = URL(string: str)
+                    resolved = URL(string: str.trimmingCharacters(in: .whitespacesAndNewlines))
                 } else {
                     resolved = nil
                 }
                 if let resolved, resolved.isFileURL {
-                    lock.lock()
-                    urls.append(resolved)
-                    lock.unlock()
+                    lock.lock(); urls.append(resolved); lock.unlock()
                 }
             }
         }
 
         group.notify(queue: .main) {
             let captured = urls
-            MainActor.assumeIsolated {
-                let count = self.addFiles(captured)
-                onComplete?(count)
-            }
+            MainActor.assumeIsolated { onComplete?(self.addFiles(captured)) }
         }
         return true
     }
@@ -165,43 +143,36 @@ final class DropShelfStore: ObservableObject {
         let filtered = items.filter { $0.id != id }
         guard filtered.count != items.count else { return }
         items = filtered
+        iconCache.removeValue(forKey: id)
         persist()
         rescheduleExpiry(now: Date())
     }
 
     func clearAll() {
-        expiryTask?.cancel()
-        expiryTask = nil
-        items.removeAll()
-        iconCache.removeAll()
+        expiryTask?.cancel(); expiryTask = nil
+        items.removeAll(); iconCache.removeAll()
         persist()
     }
 
     func pruneExpired(now: Date = Date()) {
-        let fm = FileManager.default
-        let valid = items.filter { $0.expiresAt > now && fm.fileExists(atPath: $0.path) }
+        let valid = activeItems(from: items, now: now)
         if valid.count != items.count {
             items = valid
+            pruneIconCache()
             persist()
         }
         rescheduleExpiry(now: now)
     }
 
-    func copyAtReference(for item: DropShelfItem) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(item.atReference, forType: .string)
-    }
+    func copyAtReference(for item: DropShelfItem) { copyString(item.atReference) }
 
     func copyAllAtReferences() {
         let text = DropShelfFormatter.formatMultipleAtReferences(paths: items.map(\.path))
-        guard !text.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        if !text.isEmpty { copyString(text) }
     }
 
     func shareViaAirDrop(urls: [URL]) {
-        guard !urls.isEmpty,
-              let service = NSSharingService(named: .sendViaAirDrop),
+        guard !urls.isEmpty, let service = NSSharingService(named: .sendViaAirDrop),
               service.canPerform(withItems: urls) else { return }
         service.perform(withItems: urls)
     }
@@ -210,24 +181,37 @@ final class DropShelfStore: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([item.url])
     }
 
+    private func copyString(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func activeItems(from source: [DropShelfItem], now: Date) -> [DropShelfItem] {
+        let fm = FileManager.default
+        return source.filter { $0.expiresAt > now && fm.fileExists(atPath: $0.path) }
+    }
+
+    private func pruneIconCache() {
+        let livePaths = Set(items.map(\.path))
+        iconCache = iconCache.filter { livePaths.contains($0.key) }
+    }
+
     private func loadPersisted() {
         guard let data = UserDefaults.standard.data(forKey: AppSettings.dropShelfStorageKey),
-              let decoded = try? JSONDecoder().decode([DropShelfItem].self, from: data) else { return }
+              let decoded = try? Self.decoder.decode([DropShelfItem].self, from: data) else { return }
         let now = Date()
-        let fm = FileManager.default
-        items = decoded.filter { $0.expiresAt > now && fm.fileExists(atPath: $0.path) }
+        items = activeItems(from: decoded, now: now)
         rescheduleExpiry(now: now)
     }
 
     private func persist() {
-        if let data = try? JSONEncoder().encode(items) {
+        if let data = try? Self.encoder.encode(items) {
             UserDefaults.standard.set(data, forKey: AppSettings.dropShelfStorageKey)
         }
     }
 
     private func rescheduleExpiry(now: Date) {
-        expiryTask?.cancel()
-        expiryTask = nil
+        expiryTask?.cancel(); expiryTask = nil
         guard let soonest = items.map(\.expiresAt).min() else { return }
         let delay = max(1.0, soonest.timeIntervalSince(now))
         expiryTask = Task { [weak self] in

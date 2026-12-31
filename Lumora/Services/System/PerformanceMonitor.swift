@@ -2,9 +2,8 @@
 //  PerformanceMonitor.swift
 //  Lumora
 //
-//  Zero-leak, off-main-thread system telemetry sampler (CPU, Memory, Battery,
-//  Network, Disk, Top Processes). Properly deallocates mach_host_self() ports
-//  and tears down DispatchSourceTimer cleanly on deinit.
+//  Zero-fork, zero-leak, off-main-thread system telemetry sampler (CPU, Memory,
+//  Battery, Network, Disk, Top Processes via Darwin proc_pidinfo CPU deltas).
 //
 
 import Combine
@@ -59,29 +58,44 @@ private nonisolated final class TelemetrySamplerEngine: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.conbenksl.lumora.telemetry", qos: .utility)
     private var timer: DispatchSourceTimer?
     private var prevCPUTicks: (user: UInt64, system: UInt64, idle: UInt64, nice: UInt64)?
-    private var prevNet: (rx: UInt64, tx: UInt64, time: Date)?
+    private var prevNet: (rx: UInt32, tx: UInt32, time: Date)?
+    private var prevProcCPUNs: [pid_t: UInt64] = [:]
+    private var prevProcTime: Date?
+    private var lastSlowMetaPoll: Date = .distantPast
     private var lastProcessPoll: Date = .distantPast
     private var current = TelemetrySnapshot.empty
+    private var isActive = false
     private var isDetailed = false
 
     func configure(active: Bool, detailed: Bool, onSnapshot: @escaping @Sendable (TelemetrySnapshot) -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
+            let wantRunning = active || detailed
+            if self.isActive == active && self.isDetailed == detailed && (self.timer != nil) == wantRunning {
+                return
+            }
             let becameDetailed = detailed && !self.isDetailed
+            self.isActive = active
             self.isDetailed = detailed
-            if becameDetailed { self.lastProcessPoll = .distantPast }
+            if becameDetailed {
+                self.lastProcessPoll = .distantPast
+                self.lastSlowMetaPoll = .distantPast
+            }
 
             self.timer?.cancel()
             self.timer = nil
-            guard active || detailed else { return }
+            guard wantRunning else {
+                self.prevProcCPUNs.removeAll(keepingCapacity: false)
+                self.prevProcTime = nil
+                return
+            }
 
             let intervalMs = detailed ? 1500 : 2000
             let t = DispatchSource.makeTimerSource(queue: self.queue)
             t.schedule(deadline: .now(), repeating: .milliseconds(intervalMs), leeway: .milliseconds(250))
             t.setEventHandler { [weak self] in
                 guard let self else { return }
-                let snap = self.collect()
-                onSnapshot(snap)
+                onSnapshot(self.collect())
             }
             t.resume()
             self.timer = t
@@ -90,14 +104,25 @@ private nonisolated final class TelemetrySamplerEngine: @unchecked Sendable {
 
     func stop() {
         queue.async { [weak self] in
-            self?.timer?.cancel()
-            self?.timer = nil
+            guard let self else { return }
+            self.timer?.cancel()
+            self.timer = nil
+            self.isActive = false
+            self.isDetailed = false
+            self.prevProcCPUNs.removeAll(keepingCapacity: false)
+            self.prevProcTime = nil
         }
     }
 
     private func collect() -> TelemetrySnapshot {
+        let now = Date()
         var next = current
-        let cpu = readCPU()
+
+        // Share a single mach_host_self() port across CPU & Memory reads in this tick
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
+
+        let cpu = readCPU(host: host)
         next.cpuUsage = cpu.total
         next.cpuUserRatio = cpu.user
         next.cpuSystemRatio = cpu.system
@@ -114,7 +139,7 @@ private nonisolated final class TelemetrySamplerEngine: @unchecked Sendable {
             var loads = [Double](repeating: 0, count: 3)
             if getloadavg(&loads, 3) > 0 { next.loadAverage1m = loads[0] }
 
-            let mem = readMemory()
+            let mem = readMemory(host: host)
             next.memoryUsedGB = mem.usedGB
             next.memoryTotalGB = mem.totalGB
             next.memoryRatio = mem.ratio
@@ -122,26 +147,30 @@ private nonisolated final class TelemetrySamplerEngine: @unchecked Sendable {
             next.memoryWiredGB = mem.wiredGB
             next.memoryCompressedGB = mem.compressedGB
 
-            let net = readNetwork()
+            let net = readNetwork(now: now)
             next.downloadBytesPerSec = net.down
             next.uploadBytesPerSec = net.up
             next.netDownHistory.append(net.down / 1_048_576.0)
             if next.netDownHistory.count > 24 { next.netDownHistory.removeFirst(next.netDownHistory.count - 24) }
 
-            let disk = readDisk()
-            next.diskFreeGB = disk.freeGB
-            next.diskTotalGB = disk.totalGB
-            next.diskUsedRatio = disk.usedRatio
+            // Throttle slow-changing disk & SmartBattery IORegistry queries to every 10s
+            if now.timeIntervalSince(lastSlowMetaPoll) >= 10.0 {
+                lastSlowMetaPoll = now
+                let disk = readDisk()
+                next.diskFreeGB = disk.freeGB
+                next.diskTotalGB = disk.totalGB
+                next.diskUsedRatio = disk.usedRatio
 
-            let smart = readSmartBatteryDetails()
-            next.batteryWatts = smart.watts
-            next.batteryTempC = smart.tempC
-            next.batteryCycleCount = smart.cycles
-            next.batteryHealthPercent = smart.healthPct
+                let smart = readSmartBatteryDetails()
+                next.batteryWatts = smart.watts
+                next.batteryTempC = smart.tempC
+                next.batteryCycleCount = smart.cycles
+                next.batteryHealthPercent = smart.healthPct
+            }
 
-            if Date().timeIntervalSince(lastProcessPoll) >= 2.8 {
-                lastProcessPoll = Date()
-                next.topProcesses = readTopProcesses()
+            if now.timeIntervalSince(lastProcessPoll) >= 2.8 {
+                lastProcessPoll = now
+                next.topProcesses = readTopProcessesNative(now: now)
             }
         }
 
@@ -149,10 +178,7 @@ private nonisolated final class TelemetrySamplerEngine: @unchecked Sendable {
         return next
     }
 
-    private func readCPU() -> (total: Double, user: Double, system: Double) {
-        let host = mach_host_self()
-        defer { mach_port_deallocate(mach_task_self_, host) }
-
+    private func readCPU(host: mach_port_t) -> (total: Double, user: Double, system: Double) {
         var info = host_cpu_load_info()
         var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.stride / MemoryLayout<integer_t>.stride)
         let kr = withUnsafeMutablePointer(to: &info) {
@@ -162,25 +188,26 @@ private nonisolated final class TelemetrySamplerEngine: @unchecked Sendable {
         }
         guard kr == KERN_SUCCESS else { return (current.cpuUsage, current.cpuUserRatio, current.cpuSystemRatio) }
 
-        let cur = (user: UInt64(info.cpu_ticks.0), system: UInt64(info.cpu_ticks.1), idle: UInt64(info.cpu_ticks.2), nice: UInt64(info.cpu_ticks.3))
+        let cur = (user: UInt64(info.cpu_ticks.0), system: UInt64(info.cpu_ticks.1),
+                   idle: UInt64(info.cpu_ticks.2), nice: UInt64(info.cpu_ticks.3))
         defer { prevCPUTicks = cur }
         guard let prev = prevCPUTicks else { return (current.cpuUsage, current.cpuUserRatio, current.cpuSystemRatio) }
 
-        let du = cur.user &- prev.user, ds = cur.system &- prev.system
-        let di = cur.idle &- prev.idle, dn = cur.nice &- prev.nice
-        let total = du + ds + di + dn
+        // Safe monotonic deltas (prevents UInt64 overflow trap if counters ever dip)
+        let du = cur.user >= prev.user ? cur.user - prev.user : 0
+        let ds = cur.system >= prev.system ? cur.system - prev.system : 0
+        let di = cur.idle >= prev.idle ? cur.idle - prev.idle : 0
+        let dn = cur.nice >= prev.nice ? cur.nice - prev.nice : 0
+        let total = du &+ ds &+ di &+ dn
         guard total > 0 else { return (0, 0, 0) }
-        let u = min(max(Double(du + dn) / Double(total), 0), 1)
+        let u = min(max(Double(du &+ dn) / Double(total), 0), 1)
         let s = min(max(Double(ds) / Double(total), 0), 1)
         return (min(max(u + s, 0), 1), u, s)
     }
 
-    private func readMemory() -> (usedGB: Double, totalGB: Double, ratio: Double, activeGB: Double, wiredGB: Double, compressedGB: Double) {
+    private func readMemory(host: mach_port_t) -> (usedGB: Double, totalGB: Double, ratio: Double, activeGB: Double, wiredGB: Double, compressedGB: Double) {
         let total = Double(Foundation.ProcessInfo.processInfo.physicalMemory)
         let gb = 1_073_741_824.0
-        let host = mach_host_self()
-        defer { mach_port_deallocate(mach_task_self_, host) }
-
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.stride / MemoryLayout<integer_t>.stride)
         let kr = withUnsafeMutablePointer(to: &stats) {
@@ -209,7 +236,7 @@ private nonisolated final class TelemetrySamplerEngine: @unchecked Sendable {
             let charging = (desc[kIOPSIsChargingKey] as? Bool) ?? false
             let plugged = (desc[kIOPSPowerSourceStateKey] as? String) == kIOPSACPowerValue
             let rawTime = (charging ? desc[kIOPSTimeToFullChargeKey] : desc[kIOPSTimeToEmptyKey]) as? Int
-            let validTime = (rawTime != nil && rawTime! > 0 && rawTime! < 3000) ? rawTime : nil
+            let validTime = rawTime.flatMap { ($0 > 0 && $0 < 3000) ? $0 : nil }
             return (min(max(cur / maxCap, 0), 1), charging, plugged, validTime)
         }
         return (nil, false, true, nil)
@@ -224,7 +251,7 @@ private nonisolated final class TelemetrySamplerEngine: @unchecked Sendable {
         guard IORegistryEntryCreateCFProperties(service, &propsRef, kCFAllocatorDefault, 0) == KERN_SUCCESS,
               let props = propsRef?.takeRetainedValue() as? [String: Any] else { return (nil, nil, nil, nil) }
 
-        var watts: Double? = nil
+        var watts: Double?
         if let vMV = (props["Voltage"] as? NSNumber)?.doubleValue,
            let aMA = (props["InstantAmperage"] as? NSNumber)?.int64Value {
             let w = abs(vMV * Double(aMA)) / 1_000_000.0
@@ -233,14 +260,14 @@ private nonisolated final class TelemetrySamplerEngine: @unchecked Sendable {
         if watts == nil, let adapter = props["AdapterDetails"] as? [String: Any],
            let aw = (adapter["Watts"] as? NSNumber)?.doubleValue, aw > 0 { watts = aw }
 
-        var tempC: Double? = nil
+        var tempC: Double?
         if let rawTemp = (props["Temperature"] as? NSNumber)?.doubleValue, rawTemp > 1000 {
             let c = (rawTemp - 2731.5) / 10.0
             tempC = (c >= 0 && c <= 95) ? c : (rawTemp / 100.0)
         }
 
         let cycles = (props["CycleCount"] as? NSNumber)?.intValue
-        var healthPct: Int? = nil
+        var healthPct: Int?
         let rawMax = (props["AppleRawMaxCapacity"] as? NSNumber)?.doubleValue ?? (props["NominalChargeCapacity"] as? NSNumber)?.doubleValue
         if let rawMax, let design = (props["DesignCapacity"] as? NSNumber)?.doubleValue, design > 0 {
             healthPct = min(100, max(1, Int((rawMax / design * 100.0).rounded())))
@@ -248,29 +275,37 @@ private nonisolated final class TelemetrySamplerEngine: @unchecked Sendable {
         return (watts, tempC, cycles, healthPct)
     }
 
-    private func readNetwork() -> (down: Double, up: Double) {
+    private func readNetwork(now: Date) -> (down: Double, up: Double) {
         var ptr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ptr) == 0, let first = ptr else { return (0, 0) }
         defer { freeifaddrs(ptr) }
 
-        var rx: UInt64 = 0, tx: UInt64 = 0
+        var rx: UInt32 = 0, tx: UInt32 = 0
         var cursor: UnsafeMutablePointer<ifaddrs>? = first
         while let cur = cursor {
             let flags = Int32(cur.pointee.ifa_flags)
             if (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0,
+               let namePtr = cur.pointee.ifa_name,
                let addr = cur.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK),
                let data = cur.pointee.ifa_data {
-                let net = data.assumingMemoryBound(to: if_data.self).pointee
-                rx &+= UInt64(net.ifi_ibytes); tx &+= UInt64(net.ifi_obytes)
+                // Only count physical/tethered en* interfaces (avoids VPN utun*/bridge*/awdl* double counting)
+                let c0 = namePtr[0], c1 = namePtr[1]
+                if c0 == CChar(UInt8(ascii: "e")) && c1 == CChar(UInt8(ascii: "n")) {
+                    let net = data.assumingMemoryBound(to: if_data.self).pointee
+                    rx &+= net.ifi_ibytes
+                    tx &+= net.ifi_obytes
+                }
             }
             cursor = cur.pointee.ifa_next
         }
-        let now = Date()
         defer { prevNet = (rx, tx, now) }
         guard let prev = prevNet else { return (0, 0) }
         let dt = now.timeIntervalSince(prev.time)
         guard dt > 0.1 else { return (current.downloadBytesPerSec, current.uploadBytesPerSec) }
-        return (rx >= prev.rx ? Double(rx - prev.rx) / dt : 0, tx >= prev.tx ? Double(tx - prev.tx) / dt : 0)
+        // Unsigned 32-bit wrap-safe subtraction handles 4GB rollover cleanly
+        let drx = Double(rx &- prev.rx)
+        let dtx = Double(tx &- prev.tx)
+        return (drx / dt, dtx / dt)
     }
 
     private func readDisk() -> (freeGB: Double, totalGB: Double, usedRatio: Double) {
@@ -282,31 +317,51 @@ private nonisolated final class TelemetrySamplerEngine: @unchecked Sendable {
         return (free / gb, totalD / gb, min(max((totalD - free) / totalD, 0), 1))
     }
 
-    private func readTopProcesses() -> [ProcessCPUItem] {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/ps")
-        proc.arguments = ["-Aceo", "pcpu=,comm="]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-            guard let text = String(data: data, encoding: .utf8) else { return [] }
-            var grouped: [String: Double] = [:]
-            for line in text.split(separator: "\n") {
-                let parts = line.trimmingCharacters(in: .whitespaces).split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
-                guard parts.count == 2, let cpu = Double(parts[0]), cpu >= 0.3 else { continue }
-                var name = URL(fileURLWithPath: String(parts[1]).trimmingCharacters(in: .whitespaces)).lastPathComponent
-                if let range = name.range(of: " Helper") { name = String(name[..<range.lowerBound]) }
-                guard name != "ps", name != "kernel_task" else { continue }
-                grouped[name, default: 0] += cpu
+    /// Zero-fork native Darwin top-CPU process sampler using `proc_pidinfo(PROC_PIDTASKINFO)`.
+    private func readTopProcessesNative(now: Date) -> [ProcessCPUItem] {
+        let rawCount = proc_listallpids(nil, 0)
+        guard rawCount > 0 else { return current.topProcesses }
+        let capacity = Int(rawCount) + 64
+        var pids = [pid_t](repeating: 0, count: capacity)
+        let pidCount = proc_listallpids(&pids, Int32(capacity * MemoryLayout<pid_t>.stride))
+        guard pidCount > 0 else { return current.topProcesses }
+        let actualCount = min(Int(pidCount), capacity)
+
+        var newCPUNs: [pid_t: UInt64] = [:]
+        newCPUNs.reserveCapacity(actualCount)
+        var deltas: [(pid: pid_t, cpuPct: Double)] = []
+        let dtNs = prevProcTime.map { max(0.1, now.timeIntervalSince($0)) * 1_000_000_000.0 }
+        let infoSize = Int32(MemoryLayout<proc_taskinfo>.size)
+
+        for i in 0..<actualCount {
+            let pid = pids[i]
+            guard pid > 1 else { continue }
+            var tinfo = proc_taskinfo()
+            guard proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &tinfo, infoSize) == infoSize else { continue }
+            let totalNs = tinfo.pti_total_user &+ tinfo.pti_total_system
+            newCPUNs[pid] = totalNs
+            if let dtNs, let prev = prevProcCPUNs[pid], totalNs >= prev {
+                let pct = Double(totalNs - prev) / dtNs * 100.0
+                if pct >= 0.3 { deltas.append((pid, pct)) }
             }
-            return grouped.sorted { $0.value > $1.value }.prefix(3).map { ProcessCPUItem(id: $0.key, name: $0.key, cpuPercent: $0.value) }
-        } catch {
-            return []
         }
+
+        prevProcCPUNs = newCPUNs
+        prevProcTime = now
+        guard !deltas.isEmpty else { return current.topProcesses }
+
+        var nameBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        var grouped: [String: Double] = [:]
+        for entry in deltas {
+            let len = proc_name(entry.pid, &nameBuf, UInt32(nameBuf.count))
+            guard len > 0 else { continue }
+            var name = String(cString: nameBuf)
+            if let range = name.range(of: " Helper") { name = String(name[..<range.lowerBound]) }
+            guard !name.isEmpty, name != "kernel_task" else { continue }
+            grouped[name, default: 0] += entry.cpuPct
+        }
+        return grouped.sorted { $0.value > $1.value }.prefix(3)
+            .map { ProcessCPUItem(id: $0.key, name: $0.key, cpuPercent: $0.value) }
     }
 }
 

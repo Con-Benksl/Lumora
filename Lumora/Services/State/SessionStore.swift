@@ -2,9 +2,9 @@
 //  SessionStore.swift
 //  Lumora
 //
-//  Single-pipeline actor store for all 10 AI coding agent providers, with
-//  immutable permission ID matching, background Claude transcript parsing,
-//  and stale-session expiry for hook-only (non-PID) agents.
+//  FIFO-serialized actor store for all 10 AI coding agent providers, with
+//  immutable permission ID matching, PID tmux caching, generation-guarded
+//  transcript parsing, and stale-session expiry.
 //
 
 import Combine
@@ -13,9 +13,20 @@ import Foundation
 actor SessionStore {
     static let shared = SessionStore()
 
+    private static let userPromptEvents: Set<String> = [
+        "UserPromptSubmit", "beforeSubmitPrompt", "PreInvocation",
+        "BeforeAgent", "userPromptSubmitted", "pre_user_prompt"
+    ]
+    private static let turnCompleteEvents: Set<String> = [
+        "Stop", "PostInvocation", "AfterAgent", "agentStop", "post_cascade_response"
+    ]
+
     private var sessions: [String: SessionState] = [:]
+    private var tmuxPidCache: [Int: Bool] = [:]
+    private var previewGeneration: [String: UInt64] = [:]
     private var livenessTask: Task<Void, Never>?
 
+    private nonisolated let eventContinuation: AsyncStream<SessionEvent>.Continuation
     private nonisolated(unsafe) let sessionsSubject = CurrentValueSubject<[SessionState], Never>([])
     private nonisolated(unsafe) let completionSubject = PassthroughSubject<SessionCompletionNotification, Never>()
 
@@ -27,7 +38,20 @@ actor SessionStore {
         completionSubject.eraseToAnyPublisher()
     }
 
-    private init() {}
+    private init() {
+        let (stream, continuation) = AsyncStream<SessionEvent>.makeStream()
+        self.eventContinuation = continuation
+        Task.detached(priority: .userInitiated) {
+            for await event in stream {
+                await SessionStore.shared.process(event)
+            }
+        }
+    }
+
+    /// Strictly FIFO event enqueue (eliminates out-of-order Task scheduling races).
+    nonisolated func enqueue(_ event: SessionEvent) {
+        eventContinuation.yield(event)
+    }
 
     func session(for sessionId: String) -> SessionState? { sessions[sessionId] }
 
@@ -66,27 +90,21 @@ actor SessionStore {
                 publish()
             }
         case .sessionEnded(let sid):
-            HookSocketServer.shared.cancelPendingPermissions(sessionId: sid)
-            if sessions.removeValue(forKey: sid) != nil { publish() }
+            removeSession(id: sid)
         case .refreshPreview(let sid):
             guard let s = sessions[sid], s.provider == .claude else { return }
+            let gen = bumpPreviewGeneration(for: sid)
             let cwd = s.cwd
             let parsed = await Task.detached(priority: .utility) {
                 ConversationParser.parse(sessionId: sid, cwd: cwd)
             }.value
-            if var updated = sessions[sid],
-               parsed.lastMessage != nil || parsed.summary != nil || !parsed.recentTurns.isEmpty {
-                updated.conversationInfo = parsed
-                sessions[sid] = updated
-                publish()
-            }
+            applyParsedPreview(sessionId: sid, generation: gen, info: parsed)
         }
     }
 
     private func handleHook(_ hook: HookEvent) async {
         if hook.event == "SessionEnd" || hook.status == "ended" {
-            HookSocketServer.shared.cancelPendingPermissions(sessionId: hook.sessionId)
-            if sessions.removeValue(forKey: hook.sessionId) != nil { publish() }
+            removeSession(id: hook.sessionId)
             return
         }
 
@@ -96,26 +114,33 @@ actor SessionStore {
             sessionId: hook.sessionId, provider: provider, cwd: hook.cwd, pid: hook.pid, tty: hook.tty
         )
 
-        if let pid = hook.pid {
+        if let pid = hook.pid, pid > 1 {
             s.pid = pid
-            if !s.isInTmux { s.isInTmux = WindowFocusService.isInsideTmux(pid: pid) }
+            if let cached = tmuxPidCache[pid] {
+                s.isInTmux = cached
+            } else {
+                let inTmux = WindowFocusService.isInsideTmux(pid: pid)
+                tmuxPidCache[pid] = inTmux
+                s.isInTmux = inTmux
+            }
         }
         if let tty = hook.tty, !tty.isEmpty { s.tty = tty }
+
         let prevPhase = s.phase
         let nextPhase = hook.resolvedPhase
         let now = Date()
         s.phase = nextPhase
         s.lastActivity = now
         if nextPhase.isActive {
-            if !prevPhase.isActive || s.activePhaseStartedAt == nil {
-                s.activePhaseStartedAt = now
-            }
+            if !prevPhase.isActive || s.activePhaseStartedAt == nil { s.activePhaseStartedAt = now }
         } else {
             s.activePhaseStartedAt = nil
         }
 
-        let isUserPromptEvent = ["UserPromptSubmit", "beforeSubmitPrompt", "PreInvocation", "BeforeAgent", "userPromptSubmitted", "pre_user_prompt"].contains(hook.event)
+        let isUserPromptEvent = Self.userPromptEvents.contains(hook.event)
         let isToolCallEvent = (hook.tool != nil) && (hook.event == "PreToolUse" || hook.status == "running_tool" || hook.event == "BeforeTool")
+        let isTurnCompleteEvent = Self.turnCompleteEvents.contains(hook.event)
+
         if isNew || isUserPromptEvent || isToolCallEvent {
             LocalActivityLedger.shared.record(
                 provider: provider,
@@ -126,31 +151,34 @@ actor SessionStore {
                 now: now
             )
         }
-
-        if let tool = hook.tool {
-            s.conversationInfo.lastToolName = tool
-            let summary = PermissionContext(
-                toolUseId: hook.toolUseId ?? "", toolName: tool, toolInput: hook.toolInput, receivedAt: Date()
-            ).formattedInput ?? hook.message ?? "Running \(ToolKind.displayName(tool))"
-            s.conversationInfo.lastMessage = String(summary.prefix(160))
-            s.conversationInfo.lastMessageRole = "tool"
-            appendTurn(&s, role: .tool, title: ToolKind.displayName(tool), text: summary)
-        } else if let msg = hook.message, !msg.isEmpty {
-            let isUser = ["UserPromptSubmit", "beforeSubmitPrompt", "PreInvocation", "BeforeAgent", "userPromptSubmitted", "pre_user_prompt"].contains(hook.event)
-            let role: PreviewTurn.Role = isUser ? .user : .assistant
-            s.conversationInfo.lastMessage = String(msg.prefix(160))
-            s.conversationInfo.lastMessageRole = role.rawValue
-            if isUser {
-                if s.conversationInfo.firstUserMessage == nil { s.conversationInfo.firstUserMessage = String(msg.prefix(80)) }
-                s.conversationInfo.lastUserMessageDate = Date()
+        if isUserPromptEvent || isToolCallEvent || isTurnCompleteEvent {
+            Task { @MainActor in
+                SubscriptionQuotaStore.shared.notifyAgentActivity(provider: provider, isTurnComplete: isTurnCompleteEvent)
             }
-            appendTurn(&s, role: role, title: nil, text: msg)
         }
 
-        if hook.event == "Stop" {
+        if let tool = hook.tool {
+            let summary = PermissionContext(
+                toolUseId: hook.toolUseId ?? "", toolName: tool, toolInput: hook.toolInput, receivedAt: now
+            ).formattedInput ?? hook.message ?? "Running \(ToolKind.displayName(tool))"
+            s.conversationInfo.lastMessage = String(summary.prefix(160))
+            appendTurn(&s, role: .tool, title: ToolKind.displayName(tool), text: summary, now: now)
+            _ = bumpPreviewGeneration(for: hook.sessionId)
+        } else if let msg = hook.message, !msg.isEmpty {
+            let role: PreviewTurn.Role = isUserPromptEvent ? .user : .assistant
+            s.conversationInfo.lastMessage = String(msg.prefix(160))
+            if isUserPromptEvent {
+                if s.conversationInfo.firstUserMessage == nil { s.conversationInfo.firstUserMessage = String(msg.prefix(80)) }
+                s.conversationInfo.lastUserMessageDate = now
+            }
+            appendTurn(&s, role: role, title: nil, text: msg, now: now)
+            _ = bumpPreviewGeneration(for: hook.sessionId)
+        }
+
+        if isTurnCompleteEvent {
             HookSocketServer.shared.cancelPendingPermissions(sessionId: hook.sessionId)
             if prevPhase.isWorking && hook.status == "waiting_for_input" {
-                s.completionNotificationAt = Date()
+                s.completionNotificationAt = now
                 completionSubject.send(SessionCompletionNotification(session: s))
             }
         } else if hook.event == "PostToolUse", let id = hook.toolUseId {
@@ -162,29 +190,46 @@ actor SessionStore {
 
         if provider == .claude, (hook.event == "Stop" || hook.event == "UserPromptSubmit" || isNew) {
             let sid = hook.sessionId, cwd = hook.cwd
+            let gen = bumpPreviewGeneration(for: sid)
             Task.detached(priority: .utility) { [weak self] in
                 let parsed = ConversationParser.parse(sessionId: sid, cwd: cwd)
-                guard parsed.lastMessage != nil || parsed.summary != nil || !parsed.recentTurns.isEmpty else { return }
-                await self?.applyParsedPreview(sessionId: sid, info: parsed)
+                await self?.applyParsedPreview(sessionId: sid, generation: gen, info: parsed)
             }
         }
     }
 
-    private func applyParsedPreview(sessionId: String, info: ConversationInfo) {
-        guard var updated = sessions[sessionId] else { return }
+    private func bumpPreviewGeneration(for sessionId: String) -> UInt64 {
+        let next = (previewGeneration[sessionId] ?? 0) &+ 1
+        previewGeneration[sessionId] = next
+        return next
+    }
+
+    private func applyParsedPreview(sessionId: String, generation: UInt64, info: ConversationInfo) {
+        guard previewGeneration[sessionId] == generation,
+              info.lastMessage != nil || info.summary != nil || !info.recentTurns.isEmpty,
+              var updated = sessions[sessionId] else { return }
         updated.conversationInfo = info
         sessions[sessionId] = updated
         publish()
     }
 
-    private func appendTurn(_ session: inout SessionState, role: PreviewTurn.Role, title: String?, text: String) {
+    private func removeSession(id: String) {
+        HookSocketServer.shared.cancelPendingPermissions(sessionId: id)
+        previewGeneration.removeValue(forKey: id)
+        if let removed = sessions.removeValue(forKey: id) {
+            if let pid = removed.pid { tmuxPidCache.removeValue(forKey: pid) }
+            publish()
+        }
+    }
+
+    private func appendTurn(_ session: inout SessionState, role: PreviewTurn.Role, title: String?, text: String, now: Date) {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
         let clipped = String(cleaned.prefix(400))
         if let last = session.conversationInfo.recentTurns.last,
            last.role == role && last.title == title && last.text == clipped { return }
         session.conversationInfo.recentTurns.append(
-            PreviewTurn(id: UUID().uuidString, role: role, title: title, text: clipped, timestamp: Date())
+            PreviewTurn(id: UUID().uuidString, role: role, title: title, text: clipped, timestamp: now)
         )
         if session.conversationInfo.recentTurns.count > 12 {
             session.conversationInfo.recentTurns.removeFirst(session.conversationInfo.recentTurns.count - 12)
@@ -193,24 +238,35 @@ actor SessionStore {
 
     private func pruneDeadSessions() {
         let now = Date()
-        var changed = false
-        for (id, var session) in sessions {
-            if let pid = session.pid, kill(pid_t(pid), 0) != 0 && errno == ESRCH {
-                HookSocketServer.shared.cancelPendingPermissions(sessionId: id)
-                sessions.removeValue(forKey: id)
-                changed = true
+        var toRemove: [String] = []
+        var toIdle: [String] = []
+
+        for (id, session) in sessions {
+            if let pid = session.pid, pid > 1, kill(pid_t(pid), 0) != 0 && errno == ESRCH {
+                toRemove.append(id)
             } else if session.pid == nil && session.phase.isWorking && now.timeIntervalSince(session.lastActivity) > 1200 {
-                // Non-PID hook session with no events for 20 min (missed Stop): downgrade safely to idle
-                session.phase = .idle
-                sessions[id] = session
-                changed = true
+                toIdle.append(id)
             } else if session.phase.isInactive && now.timeIntervalSince(session.lastActivity) > 3600 * 4 {
-                HookSocketServer.shared.cancelPendingPermissions(sessionId: id)
-                sessions.removeValue(forKey: id)
-                changed = true
+                toRemove.append(id)
             }
         }
-        if changed { publish() }
+
+        guard !toRemove.isEmpty || !toIdle.isEmpty else { return }
+        for id in toIdle {
+            if var s = sessions[id] {
+                s.phase = .idle
+                s.activePhaseStartedAt = nil
+                sessions[id] = s
+            }
+        }
+        for id in toRemove {
+            HookSocketServer.shared.cancelPendingPermissions(sessionId: id)
+            previewGeneration.removeValue(forKey: id)
+            if let removed = sessions.removeValue(forKey: id), let pid = removed.pid {
+                tmuxPidCache.removeValue(forKey: pid)
+            }
+        }
+        publish()
     }
 
     private func publish() { sessionsSubject.send(Array(sessions.values)) }

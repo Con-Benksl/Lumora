@@ -2,8 +2,7 @@
 //  CodexSessionWatcher.swift
 //  Lumora
 //
-//  Zero-hook, newline-safe incremental byte-offset tailer for Codex Desktop & CLI
-//  sessions (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl).
+//  Adaptive-backoff, newline-safe incremental byte-offset tailer for Codex Desktop & CLI.
 //
 
 import Foundation
@@ -22,6 +21,7 @@ nonisolated final class CodexSessionWatcher: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "com.conbenksl.lumora.codex-watcher", qos: .utility)
     private var timer: DispatchSourceTimer?
+    private var currentIntervalSeconds: Int = 0
     private var tracked: [String: TrackedFile] = [:]
     private var onEvent: (@Sendable (SessionEvent) -> Void)?
 
@@ -33,10 +33,10 @@ nonisolated final class CodexSessionWatcher: @unchecked Sendable {
             self.onEvent = onEvent
             guard self.timer == nil else { return }
             let t = DispatchSource.makeTimerSource(queue: self.queue)
-            t.schedule(deadline: .now() + 0.4, repeating: .seconds(2), leeway: .milliseconds(400))
             t.setEventHandler { [weak self] in self?.poll() }
-            t.resume()
             self.timer = t
+            self.scheduleTimer(intervalSeconds: 2, initialDelayMs: 400)
+            t.resume()
         }
     }
 
@@ -44,24 +44,37 @@ nonisolated final class CodexSessionWatcher: @unchecked Sendable {
         queue.async { [weak self] in
             self?.timer?.cancel()
             self?.timer = nil
+            self?.currentIntervalSeconds = 0
+            self?.onEvent = nil
             self?.tracked.removeAll()
         }
     }
 
+    private func scheduleTimer(intervalSeconds: Int, initialDelayMs: Int? = nil) {
+        guard let timer, currentIntervalSeconds != intervalSeconds else { return }
+        currentIntervalSeconds = intervalSeconds
+        let deadline: DispatchTime = initialDelayMs.map { .now() + .milliseconds($0) } ?? (.now() + .seconds(intervalSeconds))
+        timer.schedule(deadline: deadline, repeating: .seconds(intervalSeconds), leeway: .milliseconds(400))
+    }
+
     private func poll() {
-        guard AppSettings.codexHooksEnabled else { return }
+        guard AppSettings.codexHooksEnabled else {
+            scheduleTimer(intervalSeconds: 15)
+            return
+        }
         let fm = FileManager.default
-        let sessionsRoot = fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex/sessions")
-        guard fm.fileExists(atPath: sessionsRoot.path) else { return }
+        let sessionsRoot = CodexPaths.defaultSessionsRoot
+        guard fm.fileExists(atPath: sessionsRoot.path) else {
+            scheduleTimer(intervalSeconds: 15)
+            return
+        }
 
         let now = Date()
         let cutoff = now.addingTimeInterval(-900)
         var candidateURLs: [String: URL] = [:]
-
-        // Always keep polling already-tracked files even across midnight/multi-day sessions
         for (path, file) in tracked { candidateURLs[path] = file.url }
 
-        for dir in recentDateDirectories(under: sessionsRoot, now: now) {
+        for dir in CodexPaths.recentDateDirectories(under: sessionsRoot, days: 3, now: now) {
             guard let items = try? fm.contentsOfDirectory(
                 at: dir, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey], options: [.skipsHiddenFiles]
             ) else { continue }
@@ -70,11 +83,13 @@ nonisolated final class CodexSessionWatcher: @unchecked Sendable {
             }
         }
 
+        var hasActiveRecentFile = false
         for (key, url) in candidateURLs {
             guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
                   let mtime = vals.contentModificationDate,
                   let sizeInt = vals.fileSize, sizeInt > 0 else { continue }
             if tracked[key] == nil && mtime < cutoff { continue }
+            if now.timeIntervalSince(mtime) < 120 { hasActiveRecentFile = true }
             let size = UInt64(sizeInt)
             if let existing = tracked[key], existing.offset == size { continue }
             consumeDelta(url: url, key: key, fileSize: size, mtime: mtime)
@@ -82,28 +97,16 @@ nonisolated final class CodexSessionWatcher: @unchecked Sendable {
 
         let staleCutoff = now.addingTimeInterval(-3600)
         tracked = tracked.filter { $0.value.lastModified >= staleCutoff }
-    }
 
-    private func recentDateDirectories(under root: URL, now: Date) -> [URL] {
-        let cal = Calendar.current
-        let fm = FileManager.default
-        return (0..<3).compactMap { offset -> URL? in
-            guard let date = cal.date(byAdding: .day, value: -offset, to: now) else { return nil }
-            let c = cal.dateComponents([.year, .month, .day], from: date)
-            guard let y = c.year, let m = c.month, let d = c.day else { return nil }
-            let url = root.appendingPathComponent(String(format: "%04d/%02d/%02d", y, m, d))
-            return fm.fileExists(atPath: url.path) ? url : nil
-        }
+        // Adaptive backoff: 2s when Codex is actively writing, 12s when idle
+        scheduleTimer(intervalSeconds: hasActiveRecentFile ? 2 : 12)
     }
 
     private func consumeDelta(url: URL, key: String, fileSize: UInt64, mtime: Date) {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return }
-        defer { try? handle.close() }
-
         var state = tracked[key] ?? TrackedFile(
             url: url,
             sessionId: url.deletingPathExtension().lastPathComponent,
-            cwd: NSHomeDirectory(),
+            cwd: PathFormatting.homeDirectoryPath,
             offset: 0,
             lastModified: mtime,
             lastPhase: "idle"
@@ -111,27 +114,35 @@ nonisolated final class CodexSessionWatcher: @unchecked Sendable {
 
         let isInitialCatchup = state.offset == 0
         if state.offset > fileSize { state.offset = 0 }
-        do { try handle.seek(toOffset: state.offset) } catch { return }
-        guard let rawData = try? handle.readToEnd(), !rawData.isEmpty else { return }
 
-        // Only advance byte offset through the LAST complete newline so partial lines are never dropped.
-        let newline = UInt8(ascii: "\n")
-        guard let lastNewline = rawData.lastIndex(of: newline) else { return }
-        let completeLength = lastNewline + 1
-        let completeSlice = rawData.prefix(completeLength)
-        state.offset += UInt64(completeLength)
+        var dataToScan: Data
+        if isInitialCatchup && fileSize > 163_840 {
+            // Fast initial catchup on multi-MB rollouts: read first 16 KB (session_meta) + last 128 KB
+            var combined = Data()
+            if let fh = try? FileHandle(forReadingFrom: url) {
+                if let head = try? fh.read(upToCount: 16_384) { combined.append(head) }
+                try? fh.close()
+            }
+            if let tail = JSONLByteScanner.readTailData(of: url, maxBytes: 131_072) {
+                combined.append(0x0A)
+                combined.append(tail)
+            }
+            dataToScan = combined
+            state.offset = fileSize
+        } else {
+            guard let delta = JSONLByteScanner.readCompleteDelta(of: url, fromOffset: state.offset) else { return }
+            dataToScan = delta.data
+            state.offset = delta.newOffset
+        }
         state.lastModified = mtime
 
-        guard let text = String(data: completeSlice, encoding: .utf8) else {
-            tracked[key] = state
-            return
-        }
-
         var emitted: [HookEvent] = []
-        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-            guard let lineData = line.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-                  let type = obj["type"] as? String else { continue }
+        var latestCodexQuota: ProviderQuotaPayload?
+        var sawTokenUpdate = false
+
+        JSONLByteScanner.enumerateMatchingLines(in: dataToScan, needles: []) { lineData in
+            guard let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                  let type = obj["type"] as? String else { return }
             let payload = obj["payload"] as? [String: Any] ?? [:]
             let pType = payload["type"] as? String ?? ""
 
@@ -148,6 +159,11 @@ nonisolated final class CodexSessionWatcher: @unchecked Sendable {
                     let finalStatus = (pType == "turn_aborted") ? "idle" : "waiting_for_input"
                     state.lastPhase = finalStatus
                     emitted.append(makeEvent(state, event: "Stop", status: finalStatus, tool: nil, message: nil))
+                } else if pType == "token_count" {
+                    sawTokenUpdate = true
+                    if let parsed = SubscriptionQuotaParser.parseCodexRateLimits(fromObject: obj, fallbackDate: mtime) {
+                        latestCodexQuota = parsed
+                    }
                 }
 
             case "response_item":
@@ -169,18 +185,25 @@ nonisolated final class CodexSessionWatcher: @unchecked Sendable {
         }
 
         tracked[key] = state
+        if let quota = latestCodexQuota {
+            Task { @MainActor in SubscriptionQuotaStore.shared.ingestLocalQuota(quota) }
+        }
+        if sawTokenUpdate {
+            UsageAggregator.shared.invalidateSummaryCache()
+            NotificationCenter.default.post(name: .lumoraUsageDidChange, object: SessionProvider.codex.rawValue)
+        }
         guard !emitted.isEmpty else { return }
 
         if isInitialCatchup {
-            // Avoid replaying an entire old transcript or ringing a stale completion chime on startup
-            if let firstPrompt = emitted.first(where: { $0.event == "UserPromptSubmit" }) {
-                onEvent?(.hook(makeEvent(state, event: "UserPromptSubmit", status: "idle", tool: nil, message: firstPrompt.message)))
-            }
-            if let last = emitted.last {
-                onEvent?(.hook(last))
-            }
+            let initialPrompt = emitted.first { $0.event == "UserPromptSubmit" }?.message
+            onEvent?(.hook(makeEvent(
+                state,
+                event: "SessionStart",
+                status: emitted.last?.status ?? "idle",
+                tool: emitted.last?.tool,
+                message: emitted.last?.message ?? initialPrompt
+            )))
         } else {
-            // Emit ordered events (coalesce consecutive identical processing pings)
             for ev in emitted { onEvent?(.hook(ev)) }
         }
     }
@@ -205,8 +228,7 @@ nonisolated final class CodexSessionWatcher: @unchecked Sendable {
     }
 
     private func isSystemInstruction(_ text: String) -> Bool {
-        text.hasPrefix("# AGENTS.md") || text.hasPrefix("<INSTRUCTIONS>")
-            || text.hasPrefix("<environment_context>") || text.hasPrefix("<permissions")
-            || text.hasPrefix("<turn_aborted>")
+        ["# AGENTS.md", "<INSTRUCTIONS>", "<environment_context>", "<permissions", "<turn_aborted>"]
+            .contains { text.hasPrefix($0) }
     }
 }

@@ -2,24 +2,25 @@
 //  WindowManager.swift
 //  Lumora
 //
-//  Manages the notch window lifecycle
-//
 
 import AppKit
 import os.log
 
-/// Logger for window management
 private let logger = Logger(subsystem: "com.conbenksl.lumora", category: "Window")
 
-class WindowManager {
+@MainActor
+final class WindowManager {
+    private struct ScreenSignature: Equatable {
+        let frame: NSRect
+        let visibleFrame: NSRect
+        let safeTop: CGFloat
+    }
+
     private(set) var windowController: NotchWindowController?
     private var isInitialLaunch = true
-    private var currentScreenFrame: NSRect?
+    private var currentSignature: ScreenSignature?
 
-    /// Set up or recreate the notch window
-    @MainActor
     func setupNotchWindow() -> NotchWindowController? {
-        // Use ScreenSelector for screen selection
         let screenSelector = ScreenSelector.shared
         screenSelector.refreshScreens()
 
@@ -28,28 +29,31 @@ class WindowManager {
             return nil
         }
 
-        // Skip recreation if screen hasn't meaningfully changed
-        if let existingController = windowController,
-           let existingFrame = currentScreenFrame,
-           existingFrame == screen.frame {
-            logger.debug("Screen unchanged, skipping window recreation")
+        let signature = ScreenSignature(
+            frame: screen.frame,
+            visibleFrame: screen.visibleFrame,
+            safeTop: screen.safeAreaInsets.top
+        )
+        if let existingController = windowController, currentSignature == signature {
             return existingController
         }
 
-        // Only animate on initial app launch, not on screen changes
         let shouldAnimate = isInitialLaunch
         isInitialLaunch = false
 
-        if let existingController = windowController {
-            existingController.window?.orderOut(nil)
-            existingController.window?.close()
-            windowController = nil
-        }
+        windowController?.teardown()
+        windowController = nil
 
-        currentScreenFrame = screen.frame
+        currentSignature = signature
         windowController = NotchWindowController(screen: screen, animateOnLaunch: shouldAnimate)
         windowController?.showWindow(nil)
 
         return windowController
+    }
+
+    func teardown() {
+        windowController?.teardown()
+        windowController = nil
+        currentSignature = nil
     }
 }

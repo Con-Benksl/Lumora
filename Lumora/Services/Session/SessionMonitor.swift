@@ -13,13 +13,18 @@ final class SessionMonitor: ObservableObject {
     @Published var completionNotification: SessionCompletionNotification?
 
     private var cancellables = Set<AnyCancellable>()
+    private var started = false
 
     init() {
         SessionStore.shared.sessionsPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] sessions in
-                self?.instances = sessions
-                self?.pendingInstances = sessions.filter(\.needsAttention)
+                guard let self else { return }
+                self.instances = sessions
+                let pending = sessions.filter(\.needsAttention)
+                if self.pendingInstances != pending {
+                    self.pendingInstances = pending
+                }
             }
             .store(in: &cancellables)
 
@@ -32,9 +37,12 @@ final class SessionMonitor: ObservableObject {
     }
 
     func startMonitoring() {
+        guard !started else { return }
+        started = true
         Task { await SessionStore.shared.startPeriodicLivenessCheck() }
+
         let dispatch: @Sendable (SessionEvent) -> Void = { event in
-            Task { await SessionStore.shared.process(event) }
+            SessionStore.shared.enqueue(event)
         }
         HookSocketServer.shared.start(
             onEvent: dispatch,
@@ -53,35 +61,36 @@ final class SessionMonitor: ObservableObject {
             }
         )
         CodexSessionWatcher.shared.start(onEvent: dispatch)
+        // Warm up local quotas + dual-period (Today & 7-Day) usage cache in one single pass
+        SubscriptionQuotaStore.shared.refresh(forceRemote: false)
     }
 
     func stopMonitoring() {
+        started = false
         CodexSessionWatcher.shared.stop()
         HookSocketServer.shared.stop()
         Task { await SessionStore.shared.stopPeriodicLivenessCheck() }
     }
 
-    /// Approves ONLY the exact immutable permission request ID displayed to the user,
-    /// committing state transition only after the socket response actually succeeds.
     func approvePermission(sessionId: String, toolUseId: String) {
         HookSocketServer.shared.respondToPermission(toolUseId: toolUseId, decision: "allow") { sent in
             guard sent else { return }
-            Task { await SessionStore.shared.process(.permissionApproved(sessionId: sessionId, toolUseId: toolUseId)) }
+            SessionStore.shared.enqueue(.permissionApproved(sessionId: sessionId, toolUseId: toolUseId))
         }
     }
 
     func denyPermission(sessionId: String, toolUseId: String, reason: String? = nil) {
         HookSocketServer.shared.respondToPermission(toolUseId: toolUseId, decision: "deny", reason: reason) { sent in
             guard sent else { return }
-            Task { await SessionStore.shared.process(.permissionDenied(sessionId: sessionId, toolUseId: toolUseId, reason: reason)) }
+            SessionStore.shared.enqueue(.permissionDenied(sessionId: sessionId, toolUseId: toolUseId, reason: reason))
         }
     }
 
     func archiveSession(sessionId: String) {
-        Task { await SessionStore.shared.process(.sessionEnded(sessionId: sessionId)) }
+        SessionStore.shared.enqueue(.sessionEnded(sessionId: sessionId))
     }
 
     func refreshPreview(sessionId: String) {
-        Task { await SessionStore.shared.process(.refreshPreview(sessionId: sessionId)) }
+        SessionStore.shared.enqueue(.refreshPreview(sessionId: sessionId))
     }
 }

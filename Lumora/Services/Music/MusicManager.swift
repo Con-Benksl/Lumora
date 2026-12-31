@@ -2,8 +2,8 @@
 //  MusicManager.swift
 //  Lumora
 //
-//  Lightweight Now Playing state coordinator with cached Retina artwork decoding
-//  and cached source-app resolution (zero unused CoreImage color extraction).
+//  Lightweight Now Playing state coordinator with off-main-thread thumbnail decoding,
+//  CPU adaptive artwork aura extraction, and cached source-app resolution.
 //
 
 import AppKit
@@ -22,6 +22,7 @@ final class MusicManager: ObservableObject {
     private var sourceAppCache: [String: SourceApp] = [:]
     private let controller: MediaControllerProtocol
     private var artworkTask: Task<Void, Never>?
+    private var lastArtworkSignature: (count: Int, prefix: UInt64)?
 
     struct SourceApp {
         let bundleIdentifier: String
@@ -41,50 +42,64 @@ final class MusicManager: ObservableObject {
         self.controller = controller ?? NowPlayingController()
 
         self.controller.playbackStatePublisher
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
                 guard let self else { return }
-                let prev = self.playbackState
+                let prevBundle = self.playbackState.bundleIdentifier
                 self.playbackState = state
-                if state.artworkData != prev.artworkData {
-                    self.updateArtwork(state.artworkData, trackKey: "\(state.title)|\(state.artist)|\(state.album)")
+                let sig = Self.artworkSignature(state.artworkData)
+                if sig?.count != self.lastArtworkSignature?.count || sig?.prefix != self.lastArtworkSignature?.prefix {
+                    self.lastArtworkSignature = sig
+                    self.updateArtwork(state.artworkData, trackKey: "\(state.title)|\(state.artist)|\(state.album)", signature: sig)
                 }
-                if state.bundleIdentifier != prev.bundleIdentifier { self.sourceApp = self.resolveSourceApp(state.bundleIdentifier) }
+                if state.bundleIdentifier != prevBundle {
+                    self.sourceApp = self.resolveSourceApp(state.bundleIdentifier)
+                }
             }
             .store(in: &cancellables)
 
         if controller != nil { self.controller.refresh() }
     }
 
-    deinit { artworkTask?.cancel() }
+    isolated deinit { artworkTask?.cancel() }
 
     var isVisible: Bool { playbackState.hasDisplayableContent }
     var fallbackSymbolName: String { playbackState.isPlaying ? "music.note" : "music.note.list" }
 
-    func refresh() { controller.refresh() }
-    func restartStreaming() { controller.restartStreaming() }
     func togglePlayPause(displayedTime: TimeInterval? = nil) { controller.togglePlayPause(displayedTime: displayedTime) }
     func nextTrack() { controller.nextTrack() }
     func previousTrack() { controller.previousTrack() }
     func openSourceApp() { controller.openSourceApp() }
     func seekTo(_ time: TimeInterval) { controller.seekTo(time) }
 
-    private func updateArtwork(_ data: Data?, trackKey: String) {
+    private static func artworkSignature(_ data: Data?) -> (count: Int, prefix: UInt64)? {
+        guard let data, !data.isEmpty else { return nil }
+        var p: UInt64 = 0
+        let sampleLen = min(8, data.count)
+        data.withUnsafeBytes { raw in
+            if let base = raw.baseAddress {
+                withUnsafeMutableBytes(of: &p) { dest in
+                    dest.copyMemory(from: UnsafeRawBufferPointer(start: base, count: sampleLen))
+                }
+            }
+        }
+        return (data.count, p)
+    }
+
+    private func updateArtwork(_ data: Data?, trackKey: String, signature: (count: Int, prefix: UInt64)?) {
         artworkTask?.cancel()
-        guard let data else {
-            artworkTask = nil
-            albumArt = nil
-            adaptivePalette = nil
+        guard let data, let signature else {
+            artworkTask = nil; albumArt = nil; adaptivePalette = nil
             return
         }
-        let cacheKey = "\(trackKey)#\(data.count)"
+        let cacheKey = "\(trackKey)#\(signature.count)#\(signature.prefix)"
         artworkTask = Task.detached(priority: .userInitiated) { [weak self] in
             guard !Task.isCancelled, let thumb = Self.decodeThumbnail(data), !Task.isCancelled else { return }
             let palette = ArtworkColorExtractor.shared.extractPalette(from: thumb, cacheKey: cacheKey)
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
-                guard let self, !Task.isCancelled, self.playbackState.artworkData == data else { return }
+                guard let self, !Task.isCancelled,
+                      self.lastArtworkSignature?.count == signature.count,
+                      self.lastArtworkSignature?.prefix == signature.prefix else { return }
                 self.albumArt = NSImage(cgImage: thumb, size: .zero)
                 self.adaptivePalette = palette
                 self.artworkTask = nil
@@ -114,7 +129,7 @@ final class MusicManager: ObservableObject {
             ?? id.split(separator: ".").last.map(String.init)
             ?? id
         let icon = url.map { NSWorkspace.shared.icon(forFile: $0.path) }
-            ?? NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == id })?.icon
+            ?? NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == id }?.icon
         let resolved = SourceApp(bundleIdentifier: id, displayName: name, icon: icon)
         sourceAppCache[id] = resolved
         return resolved

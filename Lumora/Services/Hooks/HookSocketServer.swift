@@ -2,11 +2,12 @@
 //  HookSocketServer.swift
 //  Lumora
 //
-//  Non-blocking async Unix domain socket server (/tmp/lumora.sock) with
-//  per-connection DispatchSource reads, immutable permission request IDs,
-//  short-write loop, FD expiry reaper, and unified multi-agent decoding.
+//  Non-blocking Unix domain socket server (/tmp/lumora.sock) with single-pass JSON
+//  decoding, reusable read buffer, cancel-handler FD lifecycle, EAGAIN-safe writes,
+//  and immutable permission request IDs.
 //
 
+import Darwin
 import Foundation
 import os.log
 
@@ -36,9 +37,7 @@ nonisolated struct HookEvent: Codable, Sendable {
         case message
     }
 
-    var expectsResponse: Bool {
-        event == "PermissionRequest" && status == "waiting_for_approval"
-    }
+    var expectsResponse: Bool { event == "PermissionRequest" && status == "waiting_for_approval" }
 
     var resolvedPhase: SessionPhase {
         if event == "PreCompact" || status == "compacting" { return .compacting }
@@ -71,6 +70,8 @@ private nonisolated final class ClientConnection {
     var readSource: DispatchSourceRead?
     var timeoutTimer: DispatchSourceTimer?
     var closed = false
+    var closeOnCancel = true
+    var onCancelComplete: (() -> Void)?
 
     init(fd: Int32) { self.fd = fd }
 }
@@ -79,7 +80,6 @@ private nonisolated struct PendingPermission {
     let requestId: String
     let sessionId: String
     let clientSocket: Int32
-    let createdAt: Date
     let expiryTimer: DispatchSourceTimer
 }
 
@@ -91,13 +91,17 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
     private static let permissionTimeoutSeconds = 300
 
     private var serverSocket: Int32 = -1
+    private var didBindSocket = false
     private var acceptSource: DispatchSourceRead?
     private let queue = DispatchQueue(label: "com.conbenksl.lumora.socket", qos: .userInitiated)
+    private var readScratch = [UInt8](repeating: 0, count: 16_384)
     private var activeReads: [Int32: ClientConnection] = [:]
     private var pendingPermissions: [String: PendingPermission] = [:]
     private var onEvent: (@Sendable (SessionEvent) -> Void)?
     private var onActivity: (@Sendable (LiveActivityPayload) -> Void)?
     private var onQuota: (@Sendable (ProviderQuotaPayload) -> Void)?
+
+    private static let sharedEncoder = JSONEncoder()
 
     private init() {}
 
@@ -121,8 +125,10 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
             self.acceptSource?.cancel()
             self.acceptSource = nil
             self.serverSocket = -1
-            unlink(Self.socketPath)
-
+            if self.didBindSocket {
+                unlink(Self.socketPath)
+                self.didBindSocket = false
+            }
             for conn in self.activeReads.values { self.finishRead(conn, closeFD: true) }
             self.activeReads.removeAll()
             for pending in self.pendingPermissions.values { self.closePending(pending) }
@@ -141,25 +147,25 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
                 completion?(false)
                 return
             }
-            let ok = self.writeResponse(pending: pending, decision: decision, reason: reason)
-            completion?(ok)
+            completion?(self.writeResponse(pending: pending, decision: decision, reason: reason))
         }
     }
 
     func cancelPendingPermissions(sessionId: String) {
-        queue.async { [weak self] in
-            guard let self else { return }
-            let keys = self.pendingPermissions.compactMap { $0.value.sessionId == sessionId ? $0.key : nil }
-            for key in keys {
-                if let p = self.pendingPermissions.removeValue(forKey: key) { self.closePending(p) }
-            }
-        }
+        queue.async { [weak self] in self?.cancelPendingPermissionsOnQueue(sessionId: sessionId) }
     }
 
     func cancelPendingPermission(toolUseId: String) {
         queue.async { [weak self] in
             guard let self, let p = self.pendingPermissions.removeValue(forKey: toolUseId) else { return }
             self.closePending(p)
+        }
+    }
+
+    private func cancelPendingPermissionsOnQueue(sessionId: String) {
+        let keys = pendingPermissions.compactMap { $0.value.sessionId == sessionId ? $0.key : nil }
+        for key in keys {
+            if let p = pendingPermissions.removeValue(forKey: key) { closePending(p) }
         }
     }
 
@@ -175,8 +181,9 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
 
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
+        let maxSunPath = MemoryLayout.size(ofValue: addr.sun_path)
         Self.socketPath.withCString { ptr in
-            withUnsafeMutablePointer(to: &addr.sun_path.0) { _ = strcpy($0, ptr) }
+            withUnsafeMutablePointer(to: &addr.sun_path.0) { _ = strlcpy($0, ptr, maxSunPath) }
         }
 
         let bound = withUnsafePointer(to: &addr) {
@@ -190,6 +197,7 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
         }
         chmod(Self.socketPath, 0o600)
         serverSocket = fd
+        didBindSocket = true
         logger.notice("Listening on \(Self.socketPath)")
 
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
@@ -220,15 +228,19 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
 
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + .milliseconds(Self.readTimeoutMs))
-        timer.setEventHandler { [weak self] in
-            self?.completeClientRead(conn)
-        }
+        timer.setEventHandler { [weak self] in self?.completeClientRead(conn) }
         conn.timeoutTimer = timer
         timer.resume()
 
         let reader = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-        reader.setEventHandler { [weak self] in
-            self?.readAvailable(conn)
+        reader.setEventHandler { [weak self] in self?.readAvailable(conn) }
+        reader.setCancelHandler {
+            if conn.closeOnCancel {
+                close(conn.fd)
+            } else {
+                conn.onCancelComplete?()
+                conn.onCancelComplete = nil
+            }
         }
         conn.readSource = reader
         reader.resume()
@@ -236,14 +248,18 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
 
     private func readAvailable(_ conn: ClientConnection) {
         guard !conn.closed else { return }
-        var buf = [UInt8](repeating: 0, count: 16384)
         while conn.data.count < Self.maxPayloadBytes {
-            let n = read(conn.fd, &buf, min(buf.count, Self.maxPayloadBytes - conn.data.count))
+            let maxRead = min(readScratch.count, Self.maxPayloadBytes - conn.data.count)
+            let n = readScratch.withUnsafeMutableBytes { buf -> Int in
+                guard let base = buf.baseAddress else { return -1 }
+                return read(conn.fd, base, maxRead)
+            }
             if n > 0 {
-                conn.data.append(contentsOf: buf[0..<n])
-                // Complete immediately if newline-framed or valid standalone JSON object
-                if conn.data.last == UInt8(ascii: "\n") || Self.isCompleteJSON(conn.data) {
-                    completeClientRead(conn)
+                conn.data.append(contentsOf: readScratch[0..<n])
+                // Only attempt JSON parse once payload looks potentially closed ('}' or '\n')
+                if let last = conn.data.last, (last == 0x0A || last == 0x7D),
+                   let parsedObj = try? JSONSerialization.jsonObject(with: conn.data) as? [String: Any] {
+                    completeClientRead(conn, preParsed: parsedObj)
                     return
                 }
             } else if n == 0 {
@@ -259,40 +275,43 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
         completeClientRead(conn)
     }
 
-    private func completeClientRead(_ conn: ClientConnection) {
+    private func completeClientRead(_ conn: ClientConnection, preParsed: [String: Any]? = nil) {
         guard !conn.closed else { return }
         activeReads.removeValue(forKey: conn.fd)
         let payload = conn.data
-        guard !payload.isEmpty else {
+        guard !payload.isEmpty,
+              let obj = preParsed ?? (try? JSONSerialization.jsonObject(with: payload) as? [String: Any]) else {
             finishRead(conn, closeFD: true)
             return
         }
 
-        if let activity = Self.decodeLiveActivity(from: payload) {
+        if let activity = Self.decodeLiveActivity(fromObject: obj) {
             finishRead(conn, closeFD: true)
             onActivity?(activity)
             return
         }
 
-        if let quota = SubscriptionQuotaParser.decodeSocketQuota(from: payload) {
+        if let quota = SubscriptionQuotaParser.decodeSocketQuota(fromObject: obj) {
             finishRead(conn, closeFD: true)
             onQuota?(quota)
             return
         }
 
-        guard let event = Self.decodeHookEvent(from: payload) else {
+        guard let event = Self.decodeHookEvent(fromObject: obj) else {
             finishRead(conn, closeFD: true)
             return
         }
 
         if event.expectsResponse {
-            // Keep socket open for synchronous permission reply; stop read/timeout sources cleanly.
+            // Transfer FD ownership to PendingPermission only after readSource finishes cancelling
+            conn.onCancelComplete = { [weak self] in
+                self?.registerPendingPermission(event, clientSocket: conn.fd)
+            }
             finishRead(conn, closeFD: false)
-            registerPendingPermission(event, clientSocket: conn.fd)
         } else {
             finishRead(conn, closeFD: true)
             if event.event == "SessionEnd" || event.status == "ended" {
-                cancelPendingPermissions(sessionId: event.sessionId)
+                cancelPendingPermissionsOnQueue(sessionId: event.sessionId)
             }
             onEvent?(.hook(event))
         }
@@ -301,16 +320,18 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
     private func finishRead(_ conn: ClientConnection, closeFD: Bool) {
         guard !conn.closed else { return }
         conn.closed = true
+        conn.closeOnCancel = closeFD
         conn.timeoutTimer?.cancel()
         conn.timeoutTimer = nil
-        conn.readSource?.cancel()
-        conn.readSource = nil
-        if closeFD { close(conn.fd) }
+        if let src = conn.readSource {
+            conn.readSource = nil
+            src.cancel()
+        } else if closeFD {
+            close(conn.fd)
+        }
     }
 
     private func registerPendingPermission(_ event: HookEvent, clientSocket: Int32) {
-        // Assign an immutable unique request ID per live socket connection so concurrent/sequential
-        // PermissionRequest events can NEVER collide or approve the wrong request.
         let requestId = UUID().uuidString
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + .seconds(Self.permissionTimeoutSeconds))
@@ -321,13 +342,8 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
         }
         timer.resume()
 
-        let pending = PendingPermission(
-            requestId: requestId, sessionId: event.sessionId,
-            clientSocket: clientSocket, createdAt: Date(), expiryTimer: timer
-        )
-        if let old = pendingPermissions.updateValue(pending, forKey: requestId) {
-            closePending(old)
-        }
+        let pending = PendingPermission(requestId: requestId, sessionId: event.sessionId, clientSocket: clientSocket, expiryTimer: timer)
+        if let old = pendingPermissions.updateValue(pending, forKey: requestId) { closePending(old) }
 
         let bound = HookEvent(
             provider: event.provider, sessionId: event.sessionId, cwd: event.cwd,
@@ -345,15 +361,23 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
 
     private func writeResponse(pending: PendingPermission, decision: String, reason: String?) -> Bool {
         defer { closePending(pending) }
-        guard let payload = try? JSONEncoder().encode(HookResponse(decision: decision, reason: reason)) else { return false }
+        guard let payload = try? Self.sharedEncoder.encode(HookResponse(decision: decision, reason: reason)) else { return false }
         let ok = payload.withUnsafeBytes { bytes -> Bool in
             guard let base = bytes.baseAddress else { return false }
             var written = 0
             while written < payload.count {
                 let n = write(pending.clientSocket, base.advanced(by: written), payload.count - written)
-                if n > 0 { written += n }
-                else if n < 0 && errno == EINTR { continue }
-                else { return false }
+                if n > 0 {
+                    written += n
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else if n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    var pfd = pollfd(fd: pending.clientSocket, events: Int16(POLLOUT), revents: 0)
+                    let ready = poll(&pfd, 1, 500)
+                    if ready <= 0 { return false }
+                } else {
+                    return false
+                }
             }
             return true
         }
@@ -363,75 +387,76 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
         return ok
     }
 
-    // MARK: - Unified Multi-Provider Payload Normalization
+    // MARK: - Single-Pass Multi-Provider Payload Normalization
 
-    private static func isCompleteJSON(_ data: Data) -> Bool {
-        guard data.count >= 2 else { return false }
-        return (try? JSONSerialization.jsonObject(with: data)) is [String: Any]
+    static func decodeLiveActivity(from data: Data) -> LiveActivityPayload? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return decodeLiveActivity(fromObject: obj)
     }
 
-    /// Decodes a backward-compatible Live Activity JSON payload (`"type": "activity"` or `"live_activity"`).
-    /// Returns `nil` for all standard 10-agent hook events so agent routing is untouched.
-    static func decodeLiveActivity(from data: Data) -> LiveActivityPayload? {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let rawType = (obj["type"] as? String)?.lowercased(),
+    static func decodeLiveActivity(fromObject obj: [String: Any]) -> LiveActivityPayload? {
+        guard let rawType = (obj["type"] as? String)?.lowercased(),
               rawType == "activity" || rawType == "live_activity",
               let id = (obj["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !id.isEmpty else { return nil }
 
-        let statusRaw = (obj["status"] as? String)?.lowercased() ?? "running"
-        let status = LiveActivityStatus(rawValue: statusRaw) ?? .running
-
+        let status = LiveActivityStatus(rawValue: (obj["status"] as? String)?.lowercased() ?? "running") ?? .running
         let title = ((obj["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if status != .dismissed && title.isEmpty { return nil }
 
         let subtitle = (obj["subtitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let progress: Double?
-        if let p = obj["progress"] as? Double {
-            progress = min(1.0, max(0.0, p))
-        } else if let pInt = obj["progress"] as? Int {
-            progress = min(1.0, max(0.0, Double(pInt) / (pInt > 1 ? 100.0 : 1.0)))
+        if let p = (obj["progress"] as? Double) ?? (obj["progress"] as? Int).map(Double.init) {
+            progress = min(1.0, max(0.0, p > 1.0 ? p / 100.0 : p))
         } else {
             progress = nil
         }
 
-        let ttl = (obj["ttl"] as? Double)
-            ?? (obj["ttl_seconds"] as? Double)
-            ?? (obj["ttl"] as? Int).map(Double.init)
-            ?? (obj["ttl_seconds"] as? Int).map(Double.init)
+        let ttl = (obj["ttl"] as? Double) ?? (obj["ttl_seconds"] as? Double)
+            ?? (obj["ttl"] as? Int).map(Double.init) ?? (obj["ttl_seconds"] as? Int).map(Double.init)
 
         return LiveActivityPayload(
-            type: rawType,
-            id: id,
-            title: title.isEmpty ? id : String(title.prefix(80)),
+            type: rawType, id: id, title: title.isEmpty ? id : String(title.prefix(80)),
             subtitle: subtitle.flatMap { $0.isEmpty ? nil : String($0.prefix(120)) },
-            progress: progress,
-            status: status,
-            icon: obj["icon"] as? String,
-            ttlSeconds: ttl
+            progress: progress, status: status, icon: obj["icon"] as? String, ttlSeconds: ttl
         )
     }
 
     static func decodeHookEvent(from data: Data) -> HookEvent? {
-        if let standard = try? JSONDecoder().decode(HookEvent.self, from: data),
-           !standard.sessionId.isEmpty {
-            return standard
-        }
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let origin = (obj["origin"] as? String ?? "").lowercased()
+        return decodeHookEvent(fromObject: obj)
+    }
 
-        // 1. OpenCode plugin payload (supports nested `properties` schema)
+    static func decodeHookEvent(fromObject obj: [String: Any]) -> HookEvent? {
+        // 0. Standard Lumora HookEvent schema (single-pass dictionary decode — zero JSONDecoder reparse)
+        if let sid = obj["session_id"] as? String, !sid.isEmpty,
+           let cwd = obj["cwd"] as? String,
+           let event = obj["event"] as? String,
+           let status = obj["status"] as? String {
+            let rawInput = obj["tool_input"] as? [String: Any]
+            return HookEvent(
+                provider: obj["provider"] as? String,
+                sessionId: sid, cwd: cwd, event: event, status: status,
+                pid: obj["pid"] as? Int, tty: obj["tty"] as? String,
+                tool: obj["tool"] as? String,
+                toolInput: rawInput?.mapValues(AnyCodable.init),
+                toolUseId: obj["tool_use_id"] as? String,
+                notificationType: obj["notification_type"] as? String,
+                message: obj["message"] as? String
+            )
+        }
+
+        let origin = (obj["origin"] as? String ?? "").lowercased()
+        let home = PathFormatting.homeDirectoryPath
+
+        // 1. OpenCode plugin payload
         if origin == "opencode" {
             let props = obj["properties"] as? [String: Any] ?? [:]
             let info = props["info"] as? [String: Any] ?? [:]
             let part = props["part"] as? [String: Any] ?? [:]
-            let sid = (info["id"] as? String)
-                ?? (props["sessionID"] as? String)
-                ?? (part["sessionID"] as? String)
-                ?? (obj["session_id"] as? String)
-                ?? (obj["sessionId"] as? String)
-            guard let sid, !sid.isEmpty else { return nil }
-            let cwd = (info["directory"] as? String) ?? (obj["cwd"] as? String) ?? (obj["directory"] as? String) ?? NSHomeDirectory()
+            guard let sid = (info["id"] as? String) ?? (props["sessionID"] as? String) ?? (part["sessionID"] as? String)
+                ?? (obj["session_id"] as? String) ?? (obj["sessionId"] as? String), !sid.isEmpty else { return nil }
+            let cwd = (info["directory"] as? String) ?? (obj["cwd"] as? String) ?? (obj["directory"] as? String) ?? home
             let ev = (obj["event"] as? String) ?? (obj["type"] as? String) ?? ""
             let status: String
             switch ev {
@@ -452,23 +477,21 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
         // 2. Cursor native hook payload
         if origin == "cursor" || obj["conversation_id"] != nil || obj["cursor_version"] != nil {
             guard let sid = (obj["conversation_id"] as? String) ?? (obj["session_id"] as? String), !sid.isEmpty else { return nil }
-            let roots = obj["workspace_roots"] as? [String]
-            let cwd = (obj["cwd"] as? String) ?? roots?.first ?? NSHomeDirectory()
+            let cwd = (obj["cwd"] as? String) ?? (obj["workspace_roots"] as? [String])?.first ?? home
             let ev = (obj["hook_event_name"] as? String) ?? (obj["event"] as? String) ?? ""
-            let status: String
-            let normEv: String
-            switch ev {
-            case "sessionEnd": status = "ended"; normEv = "SessionEnd"
-            case "stop": status = "waiting_for_input"; normEv = "Stop"
-            case "preCompact": status = "compacting"; normEv = "PreCompact"
-            case "sessionStart": status = "idle"; normEv = "SessionStart"
-            case "beforeSubmitPrompt": status = "processing"; normEv = "UserPromptSubmit"
-            default: status = "processing"; normEv = ev
-            }
+            let (status, normEv): (String, String) = {
+                switch ev {
+                case "sessionEnd":         return ("ended", "SessionEnd")
+                case "stop":               return ("waiting_for_input", "Stop")
+                case "preCompact":         return ("compacting", "PreCompact")
+                case "sessionStart":       return ("idle", "SessionStart")
+                case "beforeSubmitPrompt": return ("processing", "UserPromptSubmit")
+                default:                   return ("processing", ev)
+                }
+            }()
             return HookEvent(
-                provider: "cursor", sessionId: "cursor:\(sid)", cwd: cwd,
-                event: normEv, status: status, pid: nil, tty: nil,
-                tool: obj["tool_name"] as? String, toolInput: nil,
+                provider: "cursor", sessionId: "cursor:\(sid)", cwd: cwd, event: normEv, status: status,
+                pid: nil, tty: nil, tool: obj["tool_name"] as? String, toolInput: nil,
                 toolUseId: obj["tool_use_id"] as? String, notificationType: nil,
                 message: (obj["prompt"] as? String) ?? (obj["command"] as? String)
             )
@@ -477,21 +500,13 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
         // 3. Codex native hook payload
         if origin == "codex" || obj["hook_event_name"] != nil {
             guard let sid = obj["session_id"] as? String, !sid.isEmpty else { return nil }
-            let cwd = (obj["cwd"] as? String) ?? NSHomeDirectory()
             let ev = (obj["hook_event_name"] as? String) ?? ""
-            let status: String
-            switch ev {
-            case "SessionEnd": status = "ended"
-            case "Stop": status = "waiting_for_input"
-            case "SessionStart": status = "idle"
-            default: status = "processing"
-            }
+            let status: String = (ev == "SessionEnd") ? "ended" : (ev == "Stop" ? "waiting_for_input" : (ev == "SessionStart" ? "idle" : "processing"))
             return HookEvent(
-                provider: "codex", sessionId: "codex:\(sid)", cwd: cwd,
+                provider: "codex", sessionId: "codex:\(sid)", cwd: (obj["cwd"] as? String) ?? home,
                 event: ev, status: status, pid: obj["pid"] as? Int, tty: nil,
-                tool: obj["tool_name"] as? String, toolInput: nil,
-                toolUseId: obj["tool_use_id"] as? String, notificationType: nil,
-                message: (obj["prompt"] as? String) ?? (obj["last_assistant_message"] as? String)
+                tool: obj["tool_name"] as? String, toolInput: nil, toolUseId: obj["tool_use_id"] as? String,
+                notificationType: nil, message: (obj["prompt"] as? String) ?? (obj["last_assistant_message"] as? String)
             )
         }
 

@@ -3,9 +3,6 @@
 //  Lumora
 //
 //  100% event-driven, zero-idle-polling system HUD & hardware health rim monitor.
-//  Uses native CoreAudio property listeners (volume/mute), IOKit power source RunLoop
-//  notifications (AC plug/unplug + low battery <= 15%), and Darwin kernel memory
-//  pressure DispatchSource (.warning/.critical).
 //
 
 import AudioToolbox
@@ -35,10 +32,9 @@ nonisolated struct SystemHUDEvent: Equatable, Identifiable, Sendable {
             self.durationSeconds = durationSeconds
         } else {
             switch kind {
-            case .volume:          self.durationSeconds = 1.6
-            case .power:           self.durationSeconds = 2.2
-            case .lowBattery:      self.durationSeconds = 3.2
-            case .memoryPressure:  self.durationSeconds = 3.2
+            case .volume:                       self.durationSeconds = 1.6
+            case .power:                        self.durationSeconds = 2.2
+            case .lowBattery, .memoryPressure:  self.durationSeconds = 3.2
             }
         }
     }
@@ -53,9 +49,8 @@ nonisolated struct SystemHUDEvent: Equatable, Identifiable, Sendable {
     var progressValue: Double? {
         switch kind {
         case .volume(let level, let muted): return muted ? 0 : min(1, max(0, level))
-        case .power(_, let pct):            return min(1, max(0, Double(pct) / 100.0))
-        case .lowBattery(let pct):          return min(1, max(0, Double(pct) / 100.0))
-        case .memoryPressure:               return nil
+        case .power(_, let pct), .lowBattery(let pct): return min(1, max(0, Double(pct) / 100.0))
+        case .memoryPressure: return nil
         }
     }
 
@@ -66,12 +61,9 @@ nonisolated struct SystemHUDEvent: Equatable, Identifiable, Sendable {
             if level < 0.34 { return "speaker.wave.1.fill" }
             if level < 0.67 { return "speaker.wave.2.fill" }
             return "speaker.wave.3.fill"
-        case .power(let pluggedIn, _):
-            return pluggedIn ? "bolt.fill" : "battery.75percent"
-        case .lowBattery:
-            return "battery.25percent"
-        case .memoryPressure:
-            return "memorychip.fill"
+        case .power(let pluggedIn, _): return pluggedIn ? "bolt.fill" : "battery.75percent"
+        case .lowBattery:              return "battery.25percent"
+        case .memoryPressure:          return "memorychip.fill"
         }
     }
 
@@ -84,19 +76,17 @@ nonisolated struct SystemHUDEvent: Equatable, Identifiable, Sendable {
         case .lowBattery(let pct):
             return isChinese ? "低电量提醒 (\(pct)%)" : "Low Battery (\(pct)%)"
         case .memoryPressure(let critical):
-            if critical { return isChinese ? "内存压力严重" : "Critical Memory Pressure" }
-            return isChinese ? "内存压力升高" : "High Memory Pressure"
+            return critical
+                ? (isChinese ? "内存压力严重" : "Critical Memory Pressure")
+                : (isChinese ? "内存压力升高" : "High Memory Pressure")
         }
     }
 
     var valueLabel: String? {
         switch kind {
-        case .volume(let level, let muted):
-            return muted ? "0%" : "\(Int((level * 100).rounded()))%"
-        case .power(_, let pct), .lowBattery(let pct):
-            return "\(pct)%"
-        case .memoryPressure(let critical):
-            return critical ? "CRIT" : "WARN"
+        case .volume(let level, let muted): return muted ? "0%" : "\(Int((level * 100).rounded()))%"
+        case .power(_, let pct), .lowBattery(let pct): return "\(pct)%"
+        case .memoryPressure(let critical): return critical ? "CRIT" : "WARN"
         }
     }
 
@@ -122,13 +112,11 @@ nonisolated enum HealthAlertPolicy {
 
     static func shouldTriggerLowBattery(percent: Int, pluggedIn: Bool, lastAlertPercent: Int?) -> Bool {
         guard !pluggedIn, percent > 0, percent <= lowBatteryThreshold else { return false }
-        if let last = lastAlertPercent, percent >= last { return false }
-        return true
+        return lastAlertPercent.map { percent < $0 } ?? true
     }
 
     static func shouldTriggerMemoryPressure(now: Date, lastAlertAt: Date?, cooldownSeconds: TimeInterval = 300) -> Bool {
-        guard let last = lastAlertAt else { return true }
-        return now.timeIntervalSince(last) >= cooldownSeconds
+        lastAlertAt.map { now.timeIntervalSince($0) >= cooldownSeconds } ?? true
     }
 }
 
@@ -145,6 +133,7 @@ final class SystemHUDMonitor: ObservableObject {
     private var watchedOutputDeviceID: AudioDeviceID = kAudioObjectUnknown
     private var defaultDeviceListenerBlock: AudioObjectPropertyListenerBlock?
     private var deviceVolumeListenerBlock: AudioObjectPropertyListenerBlock?
+    private var lastReportedVolume: (percent: Int, muted: Bool)?
 
     private var lastKnownPluggedIn: Bool?
     private var lastLowBatteryAlertPercent: Int?
@@ -153,21 +142,16 @@ final class SystemHUDMonitor: ObservableObject {
 
     private init() {}
 
+    isolated deinit { stop() }
+
     func configure(systemHUDEnabled: Bool, healthAlertsEnabled: Bool) {
-        if !systemHUDEnabled && !healthAlertsEnabled {
-            stop()
-            return
-        }
+        guard systemHUDEnabled || healthAlertsEnabled else { stop(); return }
         if !isStarted {
             isStarted = true
             startMemoryPressureListener()
             startPowerSourceListener()
         }
-        if systemHUDEnabled {
-            startCoreAudioListener()
-        } else {
-            stopCoreAudioListener()
-        }
+        systemHUDEnabled ? startCoreAudioListener() : stopCoreAudioListener()
     }
 
     func stop() {
@@ -175,12 +159,11 @@ final class SystemHUDMonitor: ObservableObject {
         dismissTask?.cancel()
         dismissTask = nil
         activeEvent = nil
+        lastReportedVolume = nil
         stopCoreAudioListener()
         stopPowerSourceListener()
-        if let source = memoryPressureSource {
-            source.cancel()
-            memoryPressureSource = nil
-        }
+        memoryPressureSource?.cancel()
+        memoryPressureSource = nil
     }
 
     func present(_ event: SystemHUDEvent) {
@@ -191,27 +174,23 @@ final class SystemHUDMonitor: ObservableObject {
         dismissTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self, self.activeEvent?.id == targetId else { return }
-            withAnimation(.easeOut(duration: 0.22)) {
-                self.activeEvent = nil
-            }
+            withAnimation(.easeOut(duration: 0.22)) { self.activeEvent = nil }
         }
     }
 
     // MARK: - CoreAudio Event-Driven Volume Listener
 
+    private static func audioAddress(_ selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    }
+
     private func startCoreAudioListener() {
         guard defaultDeviceListenerBlock == nil else { return }
-        var defaultAddr = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
+        var addr = Self.audioAddress(kAudioHardwarePropertyDefaultOutputDevice, scope: kAudioObjectPropertyScopeGlobal)
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            Task { @MainActor [weak self] in
-                self?.rebindActiveOutputDevice()
-            }
+            MainActor.assumeIsolated { self?.rebindActiveOutputDevice() }
         }
-        if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &defaultAddr, DispatchQueue.main, block) == noErr {
+        if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, DispatchQueue.main, block) == noErr {
             defaultDeviceListenerBlock = block
         }
         rebindActiveOutputDevice()
@@ -220,12 +199,8 @@ final class SystemHUDMonitor: ObservableObject {
     private func stopCoreAudioListener() {
         unbindActiveOutputDevice()
         if let block = defaultDeviceListenerBlock {
-            var defaultAddr = AudioObjectPropertyAddress(
-                mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
-            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &defaultAddr, DispatchQueue.main, block)
+            var addr = Self.audioAddress(kAudioHardwarePropertyDefaultOutputDevice, scope: kAudioObjectPropertyScopeGlobal)
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, DispatchQueue.main, block)
             defaultDeviceListenerBlock = nil
         }
     }
@@ -234,43 +209,33 @@ final class SystemHUDMonitor: ObservableObject {
         unbindActiveOutputDevice()
         let deviceID = Self.defaultOutputDeviceID()
         guard deviceID != kAudioObjectUnknown else { return }
+        lastReportedVolume = Self.readVolumeAndMute(for: deviceID).map { (Int(($0.0 * 100).rounded()), $0.1) }
 
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            Task { @MainActor [weak self] in
-                guard let self, AppSettings.systemHUDEnabled else { return }
-                let (vol, muted) = Self.readVolumeAndMute(for: deviceID)
+            MainActor.assumeIsolated {
+                guard let self, self.watchedOutputDeviceID == deviceID, AppSettings.systemHUDEnabled,
+                      let (vol, muted) = Self.readVolumeAndMute(for: deviceID) else { return }
+                let rounded = Int((vol * 100).rounded())
+                if let prev = self.lastReportedVolume, prev.percent == rounded && prev.muted == muted { return }
+                self.lastReportedVolume = (rounded, muted)
                 self.present(SystemHUDEvent(kind: .volume(level: vol, muted: muted)))
             }
         }
 
-        var volAddr = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var muteAddr = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyMute,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        _ = AudioObjectAddPropertyListenerBlock(deviceID, &volAddr, DispatchQueue.main, block)
-        _ = AudioObjectAddPropertyListenerBlock(deviceID, &muteAddr, DispatchQueue.main, block)
-        watchedOutputDeviceID = deviceID
-        deviceVolumeListenerBlock = block
+        var volAddr = Self.audioAddress(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioDevicePropertyScopeOutput)
+        var muteAddr = Self.audioAddress(kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeOutput)
+        let vOK = AudioObjectAddPropertyListenerBlock(deviceID, &volAddr, DispatchQueue.main, block) == noErr
+        let mOK = AudioObjectAddPropertyListenerBlock(deviceID, &muteAddr, DispatchQueue.main, block) == noErr
+        if vOK || mOK {
+            watchedOutputDeviceID = deviceID
+            deviceVolumeListenerBlock = block
+        }
     }
 
     private func unbindActiveOutputDevice() {
         guard watchedOutputDeviceID != kAudioObjectUnknown, let block = deviceVolumeListenerBlock else { return }
-        var volAddr = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var muteAddr = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyMute,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
+        var volAddr = Self.audioAddress(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioDevicePropertyScopeOutput)
+        var muteAddr = Self.audioAddress(kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeOutput)
         AudioObjectRemovePropertyListenerBlock(watchedOutputDeviceID, &volAddr, DispatchQueue.main, block)
         AudioObjectRemovePropertyListenerBlock(watchedOutputDeviceID, &muteAddr, DispatchQueue.main, block)
         watchedOutputDeviceID = kAudioObjectUnknown
@@ -280,35 +245,22 @@ final class SystemHUDMonitor: ObservableObject {
     private static func defaultOutputDeviceID() -> AudioDeviceID {
         var deviceID = AudioDeviceID(kAudioObjectUnknown)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        var addr = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &deviceID) == noErr else {
-            return AudioDeviceID(kAudioObjectUnknown)
-        }
-        return deviceID
+        var addr = audioAddress(kAudioHardwarePropertyDefaultOutputDevice, scope: kAudioObjectPropertyScopeGlobal)
+        let ok = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &deviceID) == noErr
+        return ok ? deviceID : AudioDeviceID(kAudioObjectUnknown)
     }
 
-    private static func readVolumeAndMute(for deviceID: AudioDeviceID) -> (Double, Bool) {
+    private static func readVolumeAndMute(for deviceID: AudioDeviceID) -> (Double, Bool)? {
         var vol: Float32 = 0
         var volSize = UInt32(MemoryLayout<Float32>.size)
-        var volAddr = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
+        var volAddr = audioAddress(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioDevicePropertyScopeOutput)
         let volOK = AudioObjectGetPropertyData(deviceID, &volAddr, 0, nil, &volSize, &vol) == noErr
 
         var mutedInt: UInt32 = 0
         var muteSize = UInt32(MemoryLayout<UInt32>.size)
-        var muteAddr = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyMute,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
+        var muteAddr = audioAddress(kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeOutput)
         let muteOK = AudioObjectGetPropertyData(deviceID, &muteAddr, 0, nil, &muteSize, &mutedInt) == noErr
+        guard volOK || muteOK else { return nil }
         return (volOK ? Double(min(1, max(0, vol))) : 0, muteOK && mutedInt != 0)
     }
 
@@ -316,13 +268,9 @@ final class SystemHUDMonitor: ObservableObject {
 
     private func startPowerSourceListener() {
         guard powerRunLoopSource == nil else { return }
-        if let initial = Self.readPowerStatus() {
-            lastKnownPluggedIn = initial.pluggedIn
-        }
+        lastKnownPluggedIn = Self.readPowerStatus()?.pluggedIn
         let callback: IOPowerSourceCallbackType = { _ in
-            Task { @MainActor in
-                SystemHUDMonitor.shared.handlePowerSourceChanged()
-            }
+            MainActor.assumeIsolated { SystemHUDMonitor.shared.handlePowerSourceChanged() }
         }
         if let source = IOPSNotificationCreateRunLoopSource(callback, nil)?.takeRetainedValue() {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
@@ -333,6 +281,7 @@ final class SystemHUDMonitor: ObservableObject {
     private func stopPowerSourceListener() {
         if let source = powerRunLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            CFRunLoopSourceInvalidate(source)
             powerRunLoopSource = nil
         }
     }
@@ -341,22 +290,14 @@ final class SystemHUDMonitor: ObservableObject {
         guard let info = Self.readPowerStatus() else { return }
         let prevPlugged = lastKnownPluggedIn
         lastKnownPluggedIn = info.pluggedIn
-
-        if info.pluggedIn {
-            lastLowBatteryAlertPercent = nil
-        }
+        if info.pluggedIn { lastLowBatteryAlertPercent = nil }
 
         if let prevPlugged, prevPlugged != info.pluggedIn, AppSettings.systemHUDEnabled {
             present(SystemHUDEvent(kind: .power(pluggedIn: info.pluggedIn, percent: info.percent)))
             return
         }
-
         if AppSettings.healthAlertsEnabled,
-           HealthAlertPolicy.shouldTriggerLowBattery(
-            percent: info.percent,
-            pluggedIn: info.pluggedIn,
-            lastAlertPercent: lastLowBatteryAlertPercent
-           ) {
+           HealthAlertPolicy.shouldTriggerLowBattery(percent: info.percent, pluggedIn: info.pluggedIn, lastAlertPercent: lastLowBatteryAlertPercent) {
             lastLowBatteryAlertPercent = info.percent
             present(SystemHUDEvent(kind: .lowBattery(percent: info.percent)))
         }
@@ -369,26 +310,23 @@ final class SystemHUDMonitor: ObservableObject {
             guard let desc = IOPSGetPowerSourceDescription(snapshot, source)?.takeUnretainedValue() as? [String: Any],
                   let cur = desc[kIOPSCurrentCapacityKey] as? Int,
                   let maxCap = desc[kIOPSMaxCapacityKey] as? Int, maxCap > 0 else { continue }
-            let state = desc[kIOPSPowerSourceStateKey] as? String
-            let plugged = (state == kIOPSACPowerValue)
-            let pct = Int((Double(cur) / Double(maxCap) * 100.0).rounded())
-            return (plugged, min(100, max(0, pct)))
+            let plugged = (desc[kIOPSPowerSourceStateKey] as? String) == kIOPSACPowerValue
+            return (plugged, min(100, max(0, Int((Double(cur) / Double(maxCap) * 100.0).rounded()))))
         }
         return nil
     }
 
-    // MARK: - Darwin Kernel Memory Pressure Listener (Zero Polling)
+    // MARK: - Darwin Kernel Memory Pressure Listener (Zero Polling, Leak-Free)
 
     private func startMemoryPressureListener() {
         guard memoryPressureSource == nil else { return }
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         source.setEventHandler { [weak self] in
-            guard let self, AppSettings.healthAlertsEnabled else { return }
+            guard let self, AppSettings.healthAlertsEnabled, let activeSource = self.memoryPressureSource else { return }
             let now = Date()
             guard HealthAlertPolicy.shouldTriggerMemoryPressure(now: now, lastAlertAt: self.lastMemoryPressureAlertAt) else { return }
             self.lastMemoryPressureAlertAt = now
-            let isCritical = source.data.contains(.critical)
-            self.present(SystemHUDEvent(kind: .memoryPressure(critical: isCritical)))
+            self.present(SystemHUDEvent(kind: .memoryPressure(critical: activeSource.data.contains(.critical))))
         }
         source.resume()
         memoryPressureSource = source
@@ -404,21 +342,15 @@ struct SystemHUDBannerView: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: event.symbolName)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(accent)
-
+                .font(.system(size: 11, weight: .semibold)).foregroundStyle(accent)
             Text(event.title(isChinese: l10n.isChinese))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.92))
-                .lineLimit(1)
+                .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.92)).lineLimit(1)
 
             if let progress = event.progressValue {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.10))
-                        Capsule().fill(accent)
-                            .frame(width: max(3, geo.size.width * CGFloat(progress)))
-                    }
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.10))
+                    Capsule().fill(accent)
+                        .scaleEffect(x: max(0.02, CGFloat(progress)), y: 1, anchor: .leading)
                 }
                 .frame(height: 4)
             } else {
@@ -428,8 +360,7 @@ struct SystemHUDBannerView: View {
             if let label = event.valueLabel {
                 Text(label)
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(accent)
-                    .monospacedDigit()
+                    .foregroundStyle(accent).monospacedDigit()
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 6)

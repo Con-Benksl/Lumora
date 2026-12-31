@@ -5,11 +5,11 @@
 
 import Foundation
 
-enum ToolKind: Sendable, Equatable {
+nonisolated enum ToolKind: Sendable, Equatable {
     case bash, read, edit, write, grep, glob, task, todoWrite
     case webFetch, webSearch, askUserQuestion, unknown
 
-    nonisolated static func classify(_ name: String?) -> ToolKind {
+    static func classify(_ name: String?) -> ToolKind {
         guard let n = name?.lowercased(), !n.isEmpty else { return .unknown }
         switch n {
         case "bash", "shell", "exec_command": return .bash
@@ -27,7 +27,7 @@ enum ToolKind: Sendable, Equatable {
         }
     }
 
-    nonisolated static func displayName(_ raw: String) -> String {
+    static func displayName(_ raw: String) -> String {
         if raw.hasPrefix("mcp__") {
             let parts = raw.dropFirst(5).components(separatedBy: "__")
             if parts.count >= 2 { return "\(parts[0]): \(parts[1])" }

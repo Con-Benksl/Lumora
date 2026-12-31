@@ -2,8 +2,6 @@
 //  AgentProviderIcons.swift
 //  Lumora
 //
-//  Zero-timer, pure-GPU vector icons for all 10 AI coding agent providers.
-//
 
 import SwiftUI
 
@@ -13,16 +11,19 @@ struct AgentIcon: View {
     var color: Color = .white
     var animate: Bool = false
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulse = false
+
+    private var shouldPulse: Bool { animate && !reduceMotion && provider != .antigravity }
 
     var body: some View {
         glyph
             .frame(width: size, height: size)
-            .scaleEffect(animate && pulse ? 1.08 : 0.96)
-            .opacity(animate && pulse ? 0.76 : 1.0)
-            .animation(animate ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : .default, value: pulse)
-            .onAppear { pulse = animate }
-            .onChange(of: animate) { _, on in pulse = on }
+            .scaleEffect(shouldPulse && pulse ? 1.08 : 0.96)
+            .opacity(shouldPulse && pulse ? 0.76 : 1.0)
+            .animation(shouldPulse ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : .default, value: pulse)
+            .onAppear { pulse = shouldPulse }
+            .onChange(of: shouldPulse) { _, on in pulse = on }
     }
 
     @ViewBuilder
@@ -33,27 +34,17 @@ struct AgentIcon: View {
         case .claude:
             ClaudeCrabMark(color: color)
         case .codex:
-            Image("ChatGPTLogo")
-                .resizable()
-                .renderingMode(.template)
-                .scaledToFit()
-                .foregroundStyle(color)
+            Image("ChatGPTLogo").resizable().renderingMode(.template).scaledToFit().foregroundStyle(color)
         case .cursor:
             CursorCubeMark(color: color)
         case .opencode:
             OpenCodeRingMark(color: color)
         case .pi:
-            Text("π")
-                .font(.system(size: size * 0.95, weight: .bold, design: .serif))
-                .foregroundStyle(color)
+            Text("π").font(.system(size: size * 0.95, weight: .bold, design: .serif)).foregroundStyle(color)
         case .gemini:
-            GeminiSparkleShape()
-                .fill(color)
-                .scaleEffect(0.9)
+            GeminiSparkleShape().fill(color).scaleEffect(0.9)
         case .copilot, .windsurf, .droid:
-            Image(systemName: provider.systemImage)
-                .font(.system(size: size * 0.82, weight: .semibold))
-                .foregroundStyle(color)
+            Image(systemName: provider.systemImage).font(.system(size: size * 0.82, weight: .semibold)).foregroundStyle(color)
         }
     }
 }
@@ -62,8 +53,7 @@ private struct ClaudeCrabMark: View {
     let color: Color
     var body: some View {
         Canvas { ctx, sz in
-            let s = sz.width / 66.0
-            let oy = (sz.height - 52 * s) / 2
+            let s = sz.width / 66.0, oy = (sz.height - 52 * s) / 2
             func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ c: Color) {
                 ctx.fill(Path(CGRect(x: x * s, y: oy + y * s, width: w * s, height: h * s)), with: .color(c))
             }

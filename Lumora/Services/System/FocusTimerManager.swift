@@ -2,30 +2,16 @@
 //  FocusTimerManager.swift
 //  Lumora
 //
-//  Pure-Swift Pomodoro / Focus countdown manager integrated with LiveActivityStore.
-//  Zero idle timers: tick Task runs strictly while countdown is active.
-//
 
 import Combine
 import Foundation
 
 nonisolated enum FocusPreset: Int, CaseIterable, Identifiable, Sendable {
-    case shortBreak = 5
-    case sprint = 15
-    case pomodoro = 25
-    case deepWork = 45
+    case shortBreak = 5, sprint = 15, pomodoro = 25, deepWork = 45
 
     var id: Int { rawValue }
     var durationSeconds: Int { rawValue * 60 }
-
-    func shortTitle(isChinese: Bool) -> String {
-        switch self {
-        case .shortBreak: return isChinese ? "5分" : "5m"
-        case .sprint:     return isChinese ? "15分" : "15m"
-        case .pomodoro:   return isChinese ? "25分" : "25m"
-        case .deepWork:   return isChinese ? "45分" : "45m"
-        }
-    }
+    func shortTitle(isChinese: Bool) -> String { isChinese ? "\(rawValue)分" : "\(rawValue)m" }
 
     func label(isChinese: Bool) -> String {
         switch self {
@@ -37,24 +23,17 @@ nonisolated enum FocusPreset: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
-nonisolated enum FocusTimerState: Equatable, Sendable {
-    case idle
-    case running
-    case paused
-}
+nonisolated enum FocusTimerState: Equatable, Sendable { case idle, running, paused }
 
 nonisolated enum FocusTimerFormatter {
     static func formatCountdown(_ seconds: Int) -> String {
         let clamped = max(0, seconds)
-        let m = clamped / 60
-        let s = clamped % 60
-        return String(format: "%02d:%02d", m, s)
+        return String(format: "%02d:%02d", clamped / 60, clamped % 60)
     }
 
     static func progress(totalSeconds: Int, remainingSeconds: Int) -> Double {
         guard totalSeconds > 0 else { return 0 }
-        let elapsed = max(0, totalSeconds - max(0, remainingSeconds))
-        return min(1.0, max(0.0, Double(elapsed) / Double(totalSeconds)))
+        return min(1.0, max(0.0, Double(max(0, totalSeconds - max(0, remainingSeconds))) / Double(totalSeconds)))
     }
 }
 
@@ -75,14 +54,8 @@ final class FocusTimerManager: ObservableObject {
 
     var isRunning: Bool { state == .running }
     var isActive: Bool { state != .idle }
-
-    var progress: Double {
-        FocusTimerFormatter.progress(totalSeconds: totalSeconds, remainingSeconds: remainingSeconds)
-    }
-
-    var formattedRemaining: String {
-        FocusTimerFormatter.formatCountdown(remainingSeconds)
-    }
+    var progress: Double { FocusTimerFormatter.progress(totalSeconds: totalSeconds, remainingSeconds: remainingSeconds) }
+    var formattedRemaining: String { FocusTimerFormatter.formatCountdown(remainingSeconds) }
 
     func start(preset: FocusPreset, now: Date = Date()) {
         activePreset = preset
@@ -98,7 +71,9 @@ final class FocusTimerManager: ObservableObject {
         switch state {
         case .running:
             if let endDate {
-                remainingSeconds = max(1, Int(ceil(endDate.timeIntervalSince(now))))
+                let left = Int(ceil(endDate.timeIntervalSince(now)))
+                if left <= 0 { complete(); return }
+                remainingSeconds = left
             }
             endDate = nil
             state = .paused
@@ -138,7 +113,16 @@ final class FocusTimerManager: ObservableObject {
         stopTickLoop()
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+                // Align wakeup to the next exact second boundary relative to endDate (zero drift)
+                let delay: Double
+                if let end = self?.endDate {
+                    let rem = end.timeIntervalSinceNow
+                    let frac = rem - floor(rem)
+                    delay = max(0.05, frac > 0.02 ? frac : 1.0)
+                } else {
+                    delay = 1.0
+                }
+                try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled else { return }
                 self?.tick(now: Date())
             }
@@ -157,33 +141,28 @@ final class FocusTimerManager: ObservableObject {
         state = .idle
 
         let isZh = LocalizationManager.shared.isChinese
-        let title = isZh ? "\(activePreset.label(isChinese: true))已完成" : "\(activePreset.label(isChinese: false)) Complete"
-        let sub = isZh ? "已完成 \(activePreset.rawValue) 分钟计时" : "Finished \(activePreset.rawValue)m session"
-        LiveActivityStore.shared.ingest(LiveActivityPayload(
-            id: Self.liveActivityId,
-            title: title,
-            subtitle: sub,
-            progress: 1.0,
-            status: .success,
-            icon: "timer",
-            ttlSeconds: 10
-        ))
+        let label = activePreset.label(isChinese: isZh)
+        publishActivity(
+            title: isZh ? "\(label)已完成" : "\(label) Complete",
+            subtitle: isZh ? "已完成 \(activePreset.rawValue) 分钟计时" : "Finished \(activePreset.rawValue)m session",
+            progress: 1.0, status: .success, ttl: 10
+        )
         NotificationSoundPlayer.play(AppSettings.notificationSound)
     }
 
     private func syncLiveActivity() {
         let isZh = LocalizationManager.shared.isChinese
+        let label = activePreset.label(isChinese: isZh)
         let title = state == .paused
-            ? (isZh ? "\(activePreset.label(isChinese: true)) · 已暂停" : "\(activePreset.label(isChinese: false)) · Paused")
-            : (isZh ? "\(activePreset.label(isChinese: true))计时" : "\(activePreset.label(isChinese: false)) Timer")
+            ? (isZh ? "\(label) · 已暂停" : "\(label) · Paused")
+            : (isZh ? "\(label)计时" : "\(label) Timer")
+        publishActivity(title: title, subtitle: formattedRemaining, progress: progress, status: .running, ttl: Double(max(60, remainingSeconds + 60)))
+    }
+
+    private func publishActivity(title: String, subtitle: String, progress: Double, status: LiveActivityStatus, ttl: Double) {
         LiveActivityStore.shared.ingest(LiveActivityPayload(
-            id: Self.liveActivityId,
-            title: title,
-            subtitle: formattedRemaining,
-            progress: progress,
-            status: .running,
-            icon: "timer",
-            ttlSeconds: Double(max(60, remainingSeconds + 60))
+            id: Self.liveActivityId, title: title, subtitle: subtitle,
+            progress: progress, status: status, icon: "timer", ttlSeconds: ttl
         ))
     }
 }

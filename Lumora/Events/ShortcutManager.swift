@@ -11,26 +11,26 @@ import Combine
 final class ShortcutManager {
     static let shared = ShortcutManager()
 
-    private var hotKeyRefs: [EventHotKeyRef] = []
+    private static let hotKeySignature: OSType = 0x4C4D5241 // 'LMRA'
+
+    private var eventHandlerRef: EventHandlerRef?
+    private var hotKeyRef: EventHotKeyRef?
+    private var registeredCombo: KeyCombination?
     private var hotKeyIDCounter: UInt32 = 0
     private var localMonitor: Any?
     private var cancellables = Set<AnyCancellable>()
 
     var isRecording = false
-    var contentTypeProvider: (() -> NotchContentType)?
 
     private init() {
         installCarbonEventHandler()
         ShortcutStore.shared.$bindings
-            .sink { [weak self] newBindings in
-                let combo = (newBindings[.toggleNotch] ?? ShortcutAction.toggleNotch.defaultCombinations).first
+            .map { ($0[.toggleNotch] ?? ShortcutAction.toggleNotch.defaultCombinations).first }
+            .removeDuplicates()
+            .sink { [weak self] combo in
                 self?.registerGlobalHotkey(combo: combo)
             }
             .store(in: &cancellables)
-    }
-
-    private var toggleNotchCombo: KeyCombination? {
-        ShortcutStore.shared.combinations(for: .toggleNotch).first
     }
 
     private func installCarbonEventHandler() {
@@ -52,30 +52,41 @@ final class ShortcutManager {
                     nil,
                     &hotKeyID
                 )
-                if hotKeyID.signature == 0x4E4F4F4B {
+                if hotKeyID.signature == 0x4C4D5241 {
                     Task { @MainActor in
                         NotificationCenter.default.post(name: .globalToggleNotch, object: nil)
                     }
                 }
                 return noErr
             },
-            1, &eventType, nil, nil
+            1, &eventType, nil, &eventHandlerRef
         )
     }
 
     func registerGlobalHotkey(combo: KeyCombination? = nil) {
-        for ref in hotKeyRefs { UnregisterEventHotKey(ref) }
-        hotKeyRefs.removeAll()
-        guard let combo = combo ?? toggleNotchCombo else { return }
+        let target = combo ?? ShortcutStore.shared.combinations(for: .toggleNotch).first
+        if target == registeredCombo, hotKeyRef != nil { return }
 
-        hotKeyIDCounter += 1
-        let hotKeyID = EventHotKeyID(signature: 0x4E4F4F4B, id: hotKeyIDCounter)
+        if let ref = hotKeyRef {
+            UnregisterEventHotKey(ref)
+            hotKeyRef = nil
+        }
+        registeredCombo = nil
+
+        // Never hijack a bare unmodified key globally across macOS
+        guard let target, target.hasModifiers else { return }
+
+        hotKeyIDCounter &+= 1
+        let hotKeyID = EventHotKeyID(signature: Self.hotKeySignature, id: hotKeyIDCounter)
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
-            UInt32(combo.keyCode), combo.carbonModifiers, hotKeyID,
+            UInt32(target.keyCode), target.carbonModifiers, hotKeyID,
             GetEventDispatcherTarget(), 0, &ref
         )
-        if status == noErr, let ref { hotKeyRefs.append(ref) }
+        if status == noErr, let ref {
+            hotKeyRef = ref
+            registeredCombo = target
+        }
     }
 
     func startLocalMonitor() {
@@ -89,17 +100,15 @@ final class ShortcutManager {
             guard NSApp.modalWindow == nil, NSApp.keyWindow is NotchPanel else { return event }
 
             let combo = KeyCombination.from(event: event)
-            let hasModifiers = (combo.flags.rawValue & KeyCombination.relevantModifierMask) != 0
-            if combo.keyCode == 53 && !hasModifiers {
-                NotificationCenter.default.post(name: .shortcutAction, object: ShortcutAction.closeNotch)
+            if let action = ShortcutStore.shared.comboToAction[combo] {
+                if action == .toggleNotch, self.hotKeyRef != nil, combo == self.registeredCombo {
+                    return event
+                }
+                NotificationCenter.default.post(name: .shortcutAction, object: action)
                 return nil
             }
-
-            for action in ShortcutAction.allCases {
-                let combos = ShortcutStore.shared.combinations(for: action)
-                guard combos.contains(combo) else { continue }
-                if action == .toggleNotch, combo == combos.first { continue }
-                NotificationCenter.default.post(name: .shortcutAction, object: action)
+            if combo.keyCode == 53 && !combo.hasModifiers {
+                NotificationCenter.default.post(name: .shortcutAction, object: ShortcutAction.closeNotch)
                 return nil
             }
             return event
@@ -111,6 +120,21 @@ final class ShortcutManager {
             NSEvent.removeMonitor(monitor)
             localMonitor = nil
         }
+    }
+
+    func shutdown() {
+        isRecording = false
+        stopLocalMonitor()
+        if let ref = hotKeyRef {
+            UnregisterEventHotKey(ref)
+            hotKeyRef = nil
+        }
+        registeredCombo = nil
+        if let handler = eventHandlerRef {
+            RemoveEventHandler(handler)
+            eventHandlerRef = nil
+        }
+        cancellables.removeAll()
     }
 }
 

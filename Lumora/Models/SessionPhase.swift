@@ -5,13 +5,15 @@
 
 import Foundation
 
-struct PermissionContext: Sendable {
+nonisolated struct PermissionContext: Sendable, Equatable {
     let toolUseId: String
     let toolName: String
     let toolInput: [String: AnyCodable]?
     let receivedAt: Date
 
-    nonisolated var rawCommandOrPath: String? {
+    private static let priorityKeys = ["command", "file_path", "path", "query", "pattern", "url"]
+
+    var rawCommandOrPath: String? {
         guard let input = toolInput else { return nil }
         switch ToolKind.classify(toolName) {
         case .bash:
@@ -23,35 +25,26 @@ struct PermissionContext: Sendable {
         default:
             break
         }
-        for key in ["command", "file_path", "path", "query", "pattern", "url"] {
+        for key in Self.priorityKeys {
             if let str = input[key]?.value as? String, !str.isEmpty { return str }
         }
         return nil
     }
 
-    nonisolated var riskAssessment: CommandRiskAssessment {
+    var riskAssessment: CommandRiskAssessment {
         CommandRiskAnalyzer.assess(permission: self)
     }
 
-    nonisolated var formattedInput: String? {
+    var formattedInput: String? {
+        let kind = ToolKind.classify(toolName)
+        if let raw = rawCommandOrPath {
+            if kind == .write || kind == .edit || kind == .read {
+                let name = (raw as NSString).lastPathComponent
+                if !name.isEmpty { return name }
+            }
+            return raw.count > 120 ? String(raw.prefix(120)) + "…" : raw
+        }
         guard let input = toolInput else { return nil }
-        switch ToolKind.classify(toolName) {
-        case .bash:
-            if let cmd = input["command"]?.value as? String {
-                return cmd.count > 120 ? String(cmd.prefix(120)) + "…" : cmd
-            }
-        case .write, .edit, .read:
-            if let path = (input["file_path"]?.value as? String) ?? (input["path"]?.value as? String) {
-                return URL(fileURLWithPath: path).lastPathComponent
-            }
-        default:
-            break
-        }
-        for key in ["command", "file_path", "path", "query", "pattern", "url"] {
-            if let str = input[key]?.value as? String, !str.isEmpty {
-                return str.count > 120 ? String(str.prefix(120)) + "…" : str
-            }
-        }
         for (k, v) in input where k != "description" {
             if let str = v.value as? String, !str.isEmpty {
                 return str.count > 120 ? String(str.prefix(120)) + "…" : str
@@ -59,15 +52,13 @@ struct PermissionContext: Sendable {
         }
         return nil
     }
-}
 
-extension PermissionContext: Equatable {
-    nonisolated static func == (lhs: PermissionContext, rhs: PermissionContext) -> Bool {
+    static func == (lhs: PermissionContext, rhs: PermissionContext) -> Bool {
         lhs.toolUseId == rhs.toolUseId && lhs.toolName == rhs.toolName && lhs.receivedAt == rhs.receivedAt
     }
 }
 
-enum SessionPhase: Sendable, Equatable {
+nonisolated enum SessionPhase: Sendable, Equatable {
     case idle
     case processing
     case waitingForInput
@@ -76,59 +67,41 @@ enum SessionPhase: Sendable, Equatable {
     case compacting
     case ended
 
-    nonisolated var isWaitingForApproval: Bool {
+    var isWaitingForApproval: Bool {
         if case .waitingForApproval = self { return true }
         return false
     }
 
-    nonisolated var isWaitingForTerminalApproval: Bool {
+    var isWaitingForTerminalApproval: Bool {
         if case .waitingForTerminalApproval = self { return true }
         return false
     }
 
-    nonisolated var isWaitingForInput: Bool {
-        if case .waitingForInput = self { return true }
-        return false
-    }
-
-    nonisolated var needsAttention: Bool {
+    var needsAttention: Bool {
         switch self {
-        case .waitingForApproval, .waitingForTerminalApproval, .waitingForInput:
-            return true
-        default:
-            return false
+        case .waitingForApproval, .waitingForTerminalApproval, .waitingForInput: return true
+        default: return false
         }
     }
 
-    nonisolated var isWorking: Bool {
+    var isWorking: Bool {
         switch self {
         case .processing, .compacting: return true
         default: return false
         }
     }
 
-    nonisolated var isInactive: Bool {
+    var isInactive: Bool {
         switch self {
         case .idle, .waitingForInput: return true
         default: return false
         }
     }
 
-    nonisolated var isActive: Bool {
+    var isActive: Bool {
         switch self {
-        case .processing, .compacting, .waitingForApproval, .waitingForTerminalApproval:
-            return true
-        default:
-            return false
-        }
-    }
-
-    nonisolated var approvalToolUseId: String? {
-        switch self {
-        case .waitingForApproval(let ctx), .waitingForTerminalApproval(let ctx):
-            return ctx.toolUseId
-        default:
-            return nil
+        case .processing, .compacting, .waitingForApproval, .waitingForTerminalApproval: return true
+        default: return false
         }
     }
 }

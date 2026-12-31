@@ -165,42 +165,74 @@ final class LumoraCoreTests: XCTestCase {
         defer { try? fm.removeItem(at: tempRoot) }
 
         let now = Date()
+        let cal = Calendar.current
         let iso = ISO8601DateFormatter()
         let nowISO = iso.string(from: now)
 
-        // Claude project fixture
+        // Claude project fixture (includes duplicate streaming rows for same message.id + subagents nested file)
         let claudeDir = tempRoot.appendingPathComponent("claude/-Users-dev-Lumora")
         try fm.createDirectory(at: claudeDir, withIntermediateDirectories: true)
-        let claudeLine = """
-        {"type":"assistant","cwd":"/Users/dev/Lumora","timestamp":"\(nowISO)","message":{"model":"claude-sonnet-4-5","usage":{"input_tokens":10000,"output_tokens":2000,"cache_read_input_tokens":40000,"cache_creation_input_tokens":0}}}
+        let claudeLines = """
+        {"type":"assistant","cwd":"/Users/dev/Lumora","timestamp":"\(nowISO)","message":{"id":"msg_01","model":"claude-sonnet-4-5","usage":{"input_tokens":10000,"output_tokens":500,"cache_read_input_tokens":40000,"cache_creation_input_tokens":0}}}
+        {"type":"assistant","cwd":"/Users/dev/Lumora","timestamp":"\(nowISO)","message":{"id":"msg_01","model":"claude-sonnet-4-5","usage":{"input_tokens":10000,"output_tokens":2000,"cache_read_input_tokens":40000,"cache_creation_input_tokens":0}}}
         """
-        try Data((claudeLine + "\n").utf8).write(to: claudeDir.appendingPathComponent("sess-1.jsonl"))
+        try Data((claudeLines + "\n").utf8).write(to: claudeDir.appendingPathComponent("sess-1.jsonl"))
 
-        // Codex rollout fixture
-        let cal = Calendar.current
+        // Codex rollout fixture (multi-day + reasoning_output_tokens must NOT double-count output_tokens)
+        let yesterday = cal.date(byAdding: .day, value: -1, to: now) ?? now.addingTimeInterval(-86_400)
+        let yesterdayISO = iso.string(from: yesterday)
         let c = cal.dateComponents([.year, .month, .day], from: now)
         let codexDir = tempRoot.appendingPathComponent(
             String(format: "codex/%04d/%02d/%02d", c.year ?? 2026, c.month ?? 1, c.day ?? 1)
         )
         try fm.createDirectory(at: codexDir, withIntermediateDirectories: true)
         let codexContent = """
-        {"type":"session_meta","payload":{"cwd":"/Users/dev/Lumora","model":"gpt-5.3-codex"}}
-        {"type":"event_msg","timestamp":"\(nowISO)","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":30000,"cached_input_tokens":20000,"output_tokens":5000}}}}
+        {"type":"session_meta","payload":{"cwd":"/Users/dev/Lumora","model":"gpt-6.3-astra"}}
+        {"type":"event_msg","timestamp":"\(yesterdayISO)","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100000,"cached_input_tokens":80000,"output_tokens":10000,"reasoning_output_tokens":4000}}}}
+        {"type":"event_msg","timestamp":"\(nowISO)","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":130000,"cached_input_tokens":100000,"output_tokens":15000,"reasoning_output_tokens":6000}}}}
         """
         try Data((codexContent + "\n").utf8).write(to: codexDir.appendingPathComponent("rollout-test.jsonl"))
+
+        // Antigravity transcript fixture (multi-model in one session + CHECKPOINT inherits last model)
+        let agyLogDir = tempRoot.appendingPathComponent("agy/conv-1/.system_generated/logs")
+        try fm.createDirectory(at: agyLogDir, withIntermediateDirectories: true)
+        let agyTranscript = """
+        {"type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","created_at":"\(nowISO)","input_tokens":5000,"output_tokens":1000,"cache_read_tokens":20000}
+        {"type":"CHECKPOINT","model":null,"created_at":"\(nowISO)","input_tokens":1000,"output_tokens":500,"cache_read_tokens":0}
+        {"type":"PLANNER_RESPONSE","model":"claude-opus-5-5-high","created_at":"\(nowISO)","input_tokens":2000,"output_tokens":500,"cache_read_tokens":0}
+        """
+        try Data((agyTranscript + "\n").utf8).write(to: agyLogDir.appendingPathComponent("transcript.jsonl"))
 
         let summary = UsageAggregator.shared.collect(
             period: .today,
             now: now,
             claudeProjectsDir: tempRoot.appendingPathComponent("claude"),
-            codexSessionsDir: tempRoot.appendingPathComponent("codex")
+            codexSessionsDir: tempRoot.appendingPathComponent("codex"),
+            antigravityBrainDir: tempRoot.appendingPathComponent("agy")
         )
-        XCTAssertEqual(summary.sessionCount, 2)
-        XCTAssertEqual(summary.totalTokens, 87_000)
-        XCTAssertEqual(summary.byProvider.count, 2)
+        XCTAssertEqual(summary.sessionCount, 3)
+        // Claude (52k) + Codex today-only delta without double-counted reasoning (35k) + Antigravity (26k + 1.5k + 2.5k = 30k) = 117k
+        XCTAssertEqual(summary.totalTokens, 117_000)
+        XCTAssertEqual(summary.byProvider.count, 3)
+        XCTAssertGreaterThanOrEqual(summary.byModel.count, 4)
         XCTAssertEqual(summary.topProjects.first?.name, "Lumora")
         XCTAssertGreaterThan(summary.cacheHitRatio, 0.70)
         XCTAssertGreaterThan(summary.estimatedCostUSD, 0.05)
+
+        // Accurate multi-family model pricing & 1h vs 5m cache write differentiation
+        XCTAssertEqual(ModelPricing.rates(for: "claude-opus-4-6").inputPerMillion, 5.0, accuracy: 0.01)
+        XCTAssertEqual(ModelPricing.rates(for: "claude-opus-5-5-high").inputPerMillion, 5.0, accuracy: 0.01)
+        XCTAssertEqual(ModelPricing.rates(for: "claude-opus-4-20250514").inputPerMillion, 15.0, accuracy: 0.01)
+        XCTAssertEqual(ModelPricing.rates(for: "claude-haiku-5-5").inputPerMillion, 1.0, accuracy: 0.01)
+        XCTAssertEqual(ModelPricing.rates(for: "gpt-6.3-astra").inputPerMillion, 1.75, accuracy: 0.01)
+        XCTAssertEqual(ModelPricing.rates(for: "gemini-2.5-flash").inputPerMillion, 0.30, accuracy: 0.01)
+        XCTAssertEqual(ModelPricing.rates(for: "gemini-4-neon-high", promptTokens: 250_000).inputPerMillion, 2.50, accuracy: 0.01)
+        XCTAssertEqual(ModelPricing.rates(for: "<synthetic>").inputPerMillion, 0.0, accuracy: 0.001)
+        let cost5m = ModelPricing.estimateCostUSD(model: "claude-opus-5-5", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 1_000_000, cacheCreation1hTokens: 0)
+        let cost1h = ModelPricing.estimateCostUSD(model: "claude-opus-5-5", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 1_000_000, cacheCreation1hTokens: 1_000_000)
+        XCTAssertEqual(cost5m, 6.25, accuracy: 0.01)
+        XCTAssertEqual(cost1h, 10.0, accuracy: 0.01)
+        XCTAssertEqual(UsageAggregator.readableProjectName(fromEncodedDir: "-Users-alice-Documents-GitHub-my-cool-app"), "my-cool-app")
     }
 
     func testWindowFocusServiceNormalizesTTY() {
@@ -436,29 +468,46 @@ final class LumoraCoreTests: XCTestCase {
         XCTAssertEqual(codexQuota.secondary?.usedPercent, 18)
         XCTAssertEqual(codexQuota.secondary?.label, "7d")
 
-        // 2. Claude OAuth usage payload parsing
+        // 2. Claude Code native statusLine JSON parsing (zero Keychain)
         let futureISO = ISO8601DateFormatter().string(from: now.addingTimeInterval(3600))
-        let claudeJSON = """
-        {"five_hour":{"utilization":37.5,"resets_at":"\(futureISO)"},"seven_day":{"utilization":22.0,"resets_at":"\(futureISO)"}}
+        let claudeStatusLineJSON = """
+        {"rate_limits":{"five_hour":{"used_percentage":37.5,"resets_at":\(futureReset)},"seven_day":{"used_percentage":22.0,"resets_at":\(futureReset + 86400)}}}
         """
-        let claudeQuota = try XCTUnwrap(SubscriptionQuotaParser.parseClaudeOAuthUsage(data: Data(claudeJSON.utf8), now: now))
+        let claudeQuota = try XCTUnwrap(SubscriptionQuotaParser.parseClaudeStatusLineJSON(data: Data(claudeStatusLineJSON.utf8), fallbackDate: now, now: now))
         XCTAssertEqual(claudeQuota.provider, "claude")
+        XCTAssertEqual(claudeQuota.source, "statusline")
         XCTAssertEqual(claudeQuota.primary?.usedPercent, 37.5)
         XCTAssertEqual(claudeQuota.secondary?.usedPercent, 22.0)
 
-        // 3. Official Antigravity `agy usage --json` payload parsing
-        let agyJSON = """
-        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.93,"reset_time":"\(futureISO)"},{"id":"gemini-5h","window":"5h","remaining_fraction":0.73,"reset_time":"\(futureISO)"}]}]}}}
-        """
-        let agyQuota = try XCTUnwrap(SubscriptionQuotaParser.parseAntigravityUsageJSON(data: Data(agyJSON.utf8), now: now))
-        XCTAssertEqual(agyQuota.provider, "antigravity")
-        XCTAssertEqual(agyQuota.planLabel, "Gemini")
-        XCTAssertEqual(agyQuota.primary?.label, "5h")
-        XCTAssertEqual(agyQuota.primary?.usedPercent ?? 0, 27.0, accuracy: 0.1)
-        XCTAssertEqual(agyQuota.secondary?.label, "7d")
-        XCTAssertEqual(agyQuota.secondary?.usedPercent ?? 0, 7.0, accuracy: 0.1)
+        // Real-time window expiration: past resetsAt must resolve to 0%
+        let expiredWin = QuotaWindowSnapshot(label: "5h", usedPercent: 92, resetsAt: now.addingTimeInterval(-60))
+        XCTAssertTrue(expiredWin.isExpired(at: now))
+        XCTAssertEqual(expiredWin.effectiveUsedPercent(at: now), 0)
 
-        // 4. Socket quota push parsing for Antigravity & Cursor
+        // 3. Official Antigravity `agy usage --json` (leading warning line + multi-group prefers active group)
+        let agyOutput = """
+        [warn] telemetry notice
+        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.93,"reset_time":"\(futureISO)"},{"id":"gemini-5h","window":"5h","remaining_fraction":0.73,"reset_time":"\(futureISO)"}]},{"name":"Claude Models","buckets":[{"id":"claude-5h","window":"5h","remaining_fraction":0.40,"reset_time":"\(futureISO)"}]}]}}}
+        """
+        let agyQuota = try XCTUnwrap(SubscriptionQuotaParser.parseAntigravityUsageJSON(data: Data(agyOutput.utf8), now: now))
+        XCTAssertEqual(agyQuota.provider, "antigravity")
+        XCTAssertEqual(agyQuota.planLabel, "Claude")
+        XCTAssertEqual(agyQuota.primary?.label, "5h")
+        XCTAssertEqual(agyQuota.primary?.usedPercent ?? 0, 60.0, accuracy: 0.1)
+
+        // 4. Windsurf local cachedPlanInfo parsing (zero auth / zero Keychain)
+        let windsurfJSON = """
+        {"planInfo":{"planName":"Pro"},"planStatus":{"usedPromptCredits":125,"monthlyPromptCredits":500,"usedFlowActionCredits":300,"monthlyFlowActionCredits":1500,"planEnd":"\(futureISO)"}}
+        """
+        let windsurfQuota = try XCTUnwrap(SubscriptionQuotaParser.parseWindsurfCachedPlanInfo(data: Data(windsurfJSON.utf8), fallbackDate: now, now: now))
+        XCTAssertEqual(windsurfQuota.provider, "windsurf")
+        XCTAssertEqual(windsurfQuota.planLabel, "Pro")
+        XCTAssertEqual(windsurfQuota.primary?.label, "Mo")
+        XCTAssertEqual(windsurfQuota.primary?.usedPercent ?? 0, 25.0, accuracy: 0.1)
+        XCTAssertEqual(windsurfQuota.secondary?.label, "Flow")
+        XCTAssertEqual(windsurfQuota.secondary?.usedPercent ?? 0, 20.0, accuracy: 0.1)
+
+        // 5. Socket quota push parsing for Cursor
         let sockJSON = """
         {"type":"quota","provider":"cursor","plan":"Pro","primary":{"label":"Mo","used_percent":62}}
         """
@@ -467,7 +516,24 @@ final class LumoraCoreTests: XCTestCase {
         XCTAssertEqual(sockQuota.planLabel, "Pro")
         XCTAssertEqual(sockQuota.primary?.usedPercent, 62)
 
-        // 4. LocalActivityLedger persistence for Antigravity
+        // 6. Claude statusLine non-destructive install & uninstall restores pre-existing user statusLine
+        let bridgeDir = FileManager.default.temporaryDirectory.appendingPathComponent("lumora-sl-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: bridgeDir) }
+        try FileManager.default.createDirectory(at: bridgeDir, withIntermediateDirectories: true)
+        let sURL = bridgeDir.appendingPathComponent("settings.json")
+        let pURL = bridgeDir.appendingPathComponent("lumora-statusline.py")
+        let uURL = bridgeDir.appendingPathComponent("upstream.json")
+        let qURL = bridgeDir.appendingPathComponent("quota.json")
+        try Data("{\"statusLine\":{\"type\":\"command\",\"command\":\"echo user-bar\"}}\n".utf8).write(to: sURL)
+        XCTAssertTrue(AgentHookManager.installClaudeStatusLineQuotaBridge(settingsURL: sURL, scriptURL: pURL, upstreamURL: uURL, quotaFileURL: qURL))
+        XCTAssertTrue(AgentHookManager.isClaudeStatusLineQuotaBridgeInstalled(settingsURL: sURL, scriptURL: pURL))
+        XCTAssertTrue(AgentHookManager.uninstallClaudeStatusLineQuotaBridge(settingsURL: sURL, scriptURL: pURL, upstreamURL: uURL))
+        XCTAssertFalse(AgentHookManager.isClaudeStatusLineQuotaBridgeInstalled(settingsURL: sURL, scriptURL: pURL))
+        let restored = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: sURL)) as? [String: Any])
+        let restoredSL = try XCTUnwrap(restored["statusLine"] as? [String: Any])
+        XCTAssertEqual(restoredSL["command"] as? String, "echo user-bar")
+
+        // 7. LocalActivityLedger persistence for Antigravity
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("lumora-ledger-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: tmp) }
         let ledger = LocalActivityLedger(storageURL: tmp)
@@ -477,5 +543,46 @@ final class LumoraCoreTests: XCTestCase {
         XCTAssertEqual(s.sessions, 1)
         XCTAssertEqual(s.prompts, 1)
         XCTAssertEqual(s.tools, 1)
+    }
+
+    func testPerformanceAndCorrectnessRegressions() throws {
+        // 1. FastDateParser matches ISO8601DateFormatter with fractional & timezone offsets
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        for sample in ["2026-12-30T13:45:12.345Z", "2026-12-30T21:45:12+08:00", "2026-01-05T00:00:00Z"] {
+            let fast = try XCTUnwrap(FastDateParser.parseISO8601(sample))
+            let ref = try XCTUnwrap(iso.date(from: sample) ?? ISO8601DateFormatter().date(from: sample))
+            XCTAssertEqual(fast.timeIntervalSince1970, ref.timeIntervalSince1970, accuracy: 0.002)
+        }
+
+        // 2. CommandRiskAnalyzer catches `|| sudo` and subshell dangerous commands via precompiled regex
+        let orSudo = CommandRiskAnalyzer.assess(toolName: "Bash", rawInput: "false || sudo rm /etc/hosts")
+        XCTAssertEqual(orSudo.level, .danger)
+
+        // 3. Codex delta accounting never double-counts when cached_input_tokens grows faster than input_tokens
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("lumora-codex-delta-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: dir) }
+        let now = Date()
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: now)
+        let codexDayDir = dir.appendingPathComponent(String(format: "%04d/%02d/%02d", c.year ?? 2026, c.month ?? 1, c.day ?? 1))
+        try fm.createDirectory(at: codexDayDir, withIntermediateDirectories: true)
+        let nowISO = ISO8601DateFormatter().string(from: now)
+        let rollout = """
+        {"type":"session_meta","payload":{"cwd":"/Users/dev/Lumora","model":"gpt-5-codex"}}
+        {"type":"event_msg","timestamp":"\(nowISO)","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":500,"output_tokens":100}}}}
+        {"type":"event_msg","timestamp":"\(nowISO)","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1200,"cached_input_tokens":800,"output_tokens":150}}}}
+        """
+        try Data((rollout + "\n").utf8).write(to: codexDayDir.appendingPathComponent("rollout-delta.jsonl"))
+        let summary = UsageAggregator.shared.collect(
+            period: .today, now: now,
+            claudeProjectsDir: dir.appendingPathComponent("empty-claude"),
+            codexSessionsDir: dir,
+            bypassSummaryCache: true
+        )
+        // Turn 1: in=500, cached=500, out=100; Turn 2 delta: totalIn=+200, cached=+300 -> in=0, cached=300, out=50 => total=1450 (NOT 2450!)
+        XCTAssertEqual(summary.outputTokens, 150)
+        XCTAssertEqual(summary.cacheReadTokens, 800)
+        XCTAssertEqual(summary.inputTokens, 500)
     }
 }

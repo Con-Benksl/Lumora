@@ -213,8 +213,97 @@ def test_quota_cli():
         assert received[0]["type"] == "quota" and received[0]["provider"] == "cursor" and received[0]["primary"]["used_percent"] == 48.0
 
 
+def test_claude_statusline_bridge_and_zero_keychain():
+    # 1. Permanent zero-Keychain regression guard on quota module
+    quota_src = (ROOT / "Lumora/Services/Session/SubscriptionQuotaStore.swift").read_text()
+    assert "SecItemCopyMatching" not in quota_src, "Regression: SubscriptionQuotaStore must never call SecItemCopyMatching"
+    assert "import Security" not in quota_src, "Regression: SubscriptionQuotaStore must not import Security"
+    assert "api.anthropic.com/api/oauth/usage" not in quota_src, "Regression: must not hit unofficial OAuth usage endpoint"
+
+    # 2. Extract and run claudeStatusLinePython end-to-end with upstream statusLine chaining
+    sl_match = re.search(r'claudeStatusLinePython\s*=\s*#"""\n(.*?)\n"""#', MANAGER, re.S)
+    assert sl_match, "Failed to locate claudeStatusLinePython in AgentHookManager.swift"
+    sl_src = sl_match.group(1)
+
+    with tempfile.TemporaryDirectory(prefix="lumora-sl-test-") as td:
+        td_path = Path(td)
+        sock_path = td_path / "sl.sock"
+        quota_path = td_path / "claude-quota.json"
+        upstream_path = td_path / "upstream.json"
+        script_path = td_path / "lumora-statusline.py"
+
+        # Upstream command echoes the model name it received via stdin
+        upstream_path.write_text(json.dumps({
+            "type": "command",
+            "command": "python3 -c 'import json,sys; d=json.load(sys.stdin); print(\"UPSTREAM:\" + d[\"model\"][\"display_name\"])'"
+        }))
+
+        rendered = (
+            sl_src
+            .replace('"/tmp/lumora.sock"', f'"{sock_path}"')
+            .replace("__LUMORA_QUOTA_PATH__", str(quota_path))
+            .replace("__LUMORA_UPSTREAM_PATH__", str(upstream_path))
+        )
+        script_path.write_text(rendered)
+
+        received = []
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(str(sock_path))
+        srv.listen(4)
+        srv.settimeout(0.2)
+        stop_flag = threading.Event()
+
+        def serve():
+            while not stop_flag.is_set():
+                try:
+                    conn, _ = srv.accept()
+                except socket.timeout:
+                    continue
+                data = b""
+                while True:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                conn.close()
+                if data.strip():
+                    received.append(json.loads(data.decode("utf-8")))
+
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        try:
+            stdin_payload = json.dumps({
+                "model": {"display_name": "Claude Opus 4.6"},
+                "rate_limits": {
+                    "five_hour": {"used_percentage": 31.5, "resets_at": 1800003600},
+                    "seven_day": {"used_percentage": 14.0, "resets_at": 1800500000},
+                },
+            })
+            proc = subprocess.run(
+                ["python3", str(script_path)],
+                input=stdin_payload,
+                text=True,
+                capture_output=True,
+                timeout=5,
+                check=True,
+            )
+            assert proc.stdout.strip() == "UPSTREAM:Claude Opus 4.6", f"Upstream statusLine not chained: {proc.stdout!r}"
+        finally:
+            stop_flag.set()
+            t.join(timeout=2)
+            srv.close()
+
+        # Verify atomic quota file + socket push both succeeded
+        persisted = json.loads(quota_path.read_text())
+        assert persisted["provider"] == "claude" and persisted["source"] == "statusline"
+        assert persisted["primary"]["used_percent"] == 31.5
+        assert persisted["secondary"]["used_percent"] == 14.0
+        assert len(received) == 1 and received[0]["provider"] == "claude" and received[0]["primary"]["used_percent"] == 31.5
+
+
 if __name__ == "__main__":
     test_universal_bridge()
     test_live_activity_cli()
     test_quota_cli()
-    print("Lumora 3.0.0 integration checks OK (universal bridge, fail-open, 10-agent + live activity + quota contracts)")
+    test_claude_statusline_bridge_and_zero_keychain()
+    print("Lumora 3.0.0 integration checks OK (universal bridge, fail-open, 10-agent + live activity + zero-keychain quota contracts)")

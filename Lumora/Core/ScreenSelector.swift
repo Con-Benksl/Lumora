@@ -14,14 +14,12 @@ struct ScreenIdentifier: Codable, Equatable, Hashable {
     let localizedName: String
 
     init(screen: NSScreen) {
-        self.displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+        self.displayID = screen.displayID
         self.localizedName = screen.localizedName
     }
 
     func matches(_ screen: NSScreen) -> Bool {
-        if let savedID = displayID,
-           let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
-           savedID == id { return true }
+        if let savedID = displayID, let id = screen.displayID, savedID == id { return true }
         return localizedName == screen.localizedName
     }
 }
@@ -34,16 +32,16 @@ final class ScreenSelector: ObservableObject {
     @Published private(set) var selectedScreen: NSScreen?
     @Published var selectionMode: ScreenSelectionMode = .automatic
 
-    private let modeKey = "screenSelectionMode"
-    private let idKey = "selectedScreenIdentifier"
+    private static let modeKey = "screenSelectionMode"
+    private static let idKey = "selectedScreenIdentifier"
     private var savedIdentifier: ScreenIdentifier?
     private var followMouseCancellable: AnyCancellable?
 
     private init() {
-        if let raw = UserDefaults.standard.string(forKey: modeKey), let m = ScreenSelectionMode(rawValue: raw) {
+        if let raw = UserDefaults.standard.string(forKey: Self.modeKey), let m = ScreenSelectionMode(rawValue: raw) {
             selectionMode = m
         }
-        if let data = UserDefaults.standard.data(forKey: idKey) {
+        if let data = UserDefaults.standard.data(forKey: Self.idKey) {
             savedIdentifier = try? JSONDecoder().decode(ScreenIdentifier.self, from: data)
         }
         refreshScreens()
@@ -51,57 +49,54 @@ final class ScreenSelector: ObservableObject {
     }
 
     func refreshScreens() {
-        availableScreens = NSScreen.screens
-        selectedScreen = resolve()
+        let screens = NSScreen.screens
+        if availableScreens.map(\.displayID) != screens.map(\.displayID) || availableScreens.map(\.frame) != screens.map(\.frame) {
+            availableScreens = screens
+        }
+        let next = resolve(from: screens)
+        if selectedScreen?.displayID != next?.displayID || selectedScreen?.frame != next?.frame {
+            selectedScreen = next
+        }
     }
 
     func selectScreen(_ screen: NSScreen) {
-        selectionMode = .specificScreen
-        savedIdentifier = ScreenIdentifier(screen: screen)
-        selectedScreen = screen
-        save()
-        updateFollowMouseSubscription()
-        NotificationCenter.default.post(name: .lumoraScreenSelectionDidChange, object: nil)
+        applySelection(mode: .specificScreen, identifier: ScreenIdentifier(screen: screen), resolved: screen)
     }
 
     func selectAutomatic() {
-        selectionMode = .automatic
-        savedIdentifier = nil
-        selectedScreen = resolve()
-        save()
-        updateFollowMouseSubscription()
-        NotificationCenter.default.post(name: .lumoraScreenSelectionDidChange, object: nil)
+        applySelection(mode: .automatic, identifier: nil, resolved: nil)
     }
 
     func selectFollowMouse() {
-        selectionMode = .followMouse
-        savedIdentifier = nil
-        selectedScreen = resolve()
+        applySelection(mode: .followMouse, identifier: nil, resolved: nil)
+    }
+
+    private func applySelection(mode: ScreenSelectionMode, identifier: ScreenIdentifier?, resolved: NSScreen?) {
+        selectionMode = mode
+        savedIdentifier = identifier
+        selectedScreen = resolved ?? resolve(from: availableScreens)
         save()
         updateFollowMouseSubscription()
         NotificationCenter.default.post(name: .lumoraScreenSelectionDidChange, object: nil)
     }
 
     nonisolated static func screenIndex(containing point: CGPoint, in frames: [CGRect]) -> Int? {
-        frames.firstIndex(where: { $0.contains(point) })
+        frames.firstIndex { $0.contains(point) }
     }
 
-    private func resolve() -> NSScreen? {
+    private func resolve(from screens: [NSScreen]) -> NSScreen? {
+        let fallback = screens.first(where: \.isBuiltinDisplay) ?? screens.first ?? NSScreen.main
         switch selectionMode {
         case .specificScreen:
-            if let id = savedIdentifier,
-               let match = availableScreens.first(where: { id.matches($0) }) {
-                return match
-            }
-            return NSScreen.builtin ?? NSScreen.main
+            return savedIdentifier.flatMap { id in screens.first { id.matches($0) } } ?? fallback
         case .followMouse:
             let loc = NSEvent.mouseLocation
-            if let idx = Self.screenIndex(containing: loc, in: availableScreens.map(\.frame)) {
-                return availableScreens[idx]
+            if let idx = Self.screenIndex(containing: loc, in: screens.map(\.frame)) {
+                return screens[idx]
             }
-            return NSScreen.builtin ?? NSScreen.main
+            return fallback
         case .automatic:
-            return NSScreen.builtin ?? NSScreen.main
+            return fallback
         }
     }
 
@@ -115,10 +110,9 @@ final class ScreenSelector: ObservableObject {
             .sink { [weak self] point in
                 guard let self else { return }
                 let screens = NSScreen.screens
-                guard screens.count > 1 else { return }
-                if AppDelegate.shared?.windowController?.viewModel.status == .opened { return }
-                guard let idx = Self.screenIndex(containing: point, in: screens.map(\.frame)) else { return }
-                let target = screens[idx]
+                guard screens.count > 1,
+                      AppDelegate.shared?.windowController?.viewModel.status != .opened,
+                      let target = screens.first(where: { $0.frame.contains(point) }) else { return }
                 if self.selectedScreen?.frame != target.frame {
                     self.availableScreens = screens
                     self.selectedScreen = target
@@ -128,11 +122,11 @@ final class ScreenSelector: ObservableObject {
     }
 
     private func save() {
-        UserDefaults.standard.set(selectionMode.rawValue, forKey: modeKey)
+        UserDefaults.standard.set(selectionMode.rawValue, forKey: Self.modeKey)
         if let id = savedIdentifier, let data = try? JSONEncoder().encode(id) {
-            UserDefaults.standard.set(data, forKey: idKey)
+            UserDefaults.standard.set(data, forKey: Self.idKey)
         } else {
-            UserDefaults.standard.removeObject(forKey: idKey)
+            UserDefaults.standard.removeObject(forKey: Self.idKey)
         }
     }
 }

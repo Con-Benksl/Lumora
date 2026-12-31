@@ -2,7 +2,7 @@
 //  EventMonitors.swift
 //  Lumora
 //
-//  Event-driven global pointer monitor + coalesced fallback heartbeat.
+//  Single merged event-driven pointer monitor (zero idle polling timers).
 //
 
 import AppKit
@@ -13,26 +13,24 @@ final class EventMonitors {
     static let shared = EventMonitors()
 
     let mouseLocation = CurrentValueSubject<CGPoint, Never>(.zero)
-    let mouseDown = PassthroughSubject<NSEvent, Never>()
+    let mouseDown = PassthroughSubject<CGPoint, Never>()
 
-    private var monitors: [EventMonitor] = []
-    private var pollTimer: Timer?
+    private var pointerMonitor: EventMonitor?
     private var lastPoint: CGPoint = .zero
 
     private init() {
-        let move = EventMonitor(mask: .mouseMoved) { [weak self] _ in self?.publish(NSEvent.mouseLocation) }
-        let down = EventMonitor(mask: .leftMouseDown) { [weak self] event in self?.mouseDown.send(event) }
-        let drag = EventMonitor(mask: .leftMouseDragged) { [weak self] _ in self?.publish(NSEvent.mouseLocation) }
-        monitors = [move, down, drag]
-        monitors.forEach { $0.start() }
-
-        // Coalesced low-power fallback ensures top-edge hover works over fullscreen/menu bar
-        let timer = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.publish(NSEvent.mouseLocation) }
+        let monitor = EventMonitor(mask: [.mouseMoved, .leftMouseDragged, .leftMouseDown]) { [weak self] event in
+            guard let self else { return }
+            let loc = NSEvent.mouseLocation
+            if event.type == .leftMouseDown {
+                self.lastPoint = loc
+                self.mouseDown.send(loc)
+            } else {
+                self.publish(loc)
+            }
         }
-        timer.tolerance = 0.04
-        RunLoop.main.add(timer, forMode: .common)
-        pollTimer = timer
+        monitor.start()
+        pointerMonitor = monitor
     }
 
     private func publish(_ point: CGPoint) {
@@ -41,8 +39,10 @@ final class EventMonitors {
         mouseLocation.send(point)
     }
 
-    isolated deinit {
-        pollTimer?.invalidate()
-        monitors.forEach { $0.stop() }
+    func stop() {
+        pointerMonitor?.stop()
+        pointerMonitor = nil
     }
+
+    isolated deinit { stop() }
 }

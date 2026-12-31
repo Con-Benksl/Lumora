@@ -2,8 +2,8 @@
 //  ObsidianDesignSystem.swift
 //  Lumora
 //
-//  100% pure-SwiftUI GPU-composited Gemini Rainbow Pulse & Obsidian OLED system.
-//  Zero idle TimelineViews, zero NSViewRepresentable frame snapping.
+//  Pure-SwiftUI GPU-composited Gemini Rainbow Pulse & Obsidian OLED system.
+//  Zero idle TimelineViews, zero hidden blur/gradient compositing when inactive.
 //
 
 import AppKit
@@ -54,7 +54,7 @@ enum ObsidianTheme {
     }
 }
 
-// MARK: - Pure-GPU Breathing Gemini Sparkle Icon (Zero TimelineView)
+// MARK: - Pure-GPU Breathing Gemini Sparkle Icon (Zero Shadow Re-rasterization)
 
 struct GeminiSparkleShape: Shape {
     func path(in rect: CGRect) -> Path {
@@ -80,23 +80,20 @@ struct GeminiSparkleIcon: View {
 
     var body: some View {
         GeminiSparkleShape()
-            .fill(
-                LinearGradient(
-                    colors: [ObsidianTheme.geminiBlue, ObsidianTheme.geminiViolet, ObsidianTheme.geminiPink, ObsidianTheme.geminiCoral],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                )
-            )
+            .fill(LinearGradient(
+                colors: [ObsidianTheme.geminiBlue, ObsidianTheme.geminiViolet, ObsidianTheme.geminiPink, ObsidianTheme.geminiCoral],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            ))
             .frame(width: size, height: size)
             .scaleEffect(active && pulse ? 1.07 : 0.93)
             .rotationEffect(.degrees(active && pulse ? 7 : -7))
-            .shadow(color: ObsidianTheme.geminiViolet.opacity(0.45), radius: 3.5)
             .animation(active ? .easeInOut(duration: 1.5).repeatForever(autoreverses: true) : .default, value: pulse)
             .onAppear { pulse = active }
             .onChange(of: active) { _, on in pulse = on }
     }
 }
 
-// MARK: - Pure-GPU Flowing Prism Bar (Zero TimelineView)
+// MARK: - Pure-GPU Flowing Prism Bar
 
 struct GeminiFlowingRibbonView: View {
     let isAnimating: Bool
@@ -131,7 +128,6 @@ struct GeminiFlowingRibbonView: View {
 struct GeminiHardwareCore: View {
     let style: NotchAppearanceStyle
     let isOpened: Bool
-    let isPulsing: Bool
     let topRadius: CGFloat
     let bottomRadius: CGFloat
 
@@ -139,15 +135,11 @@ struct GeminiHardwareCore: View {
         let shape = NotchShape(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
         ZStack {
             shape.fill(isOpened ? ObsidianTheme.velvetCore : ObsidianTheme.hardwareBlack)
-
             if isOpened && style != .pureBlack {
                 VStack {
                     Spacer()
                     if style == .prismRibbon {
-                        ObsidianTheme.geminiLinear
-                            .frame(height: 26)
-                            .blur(radius: 16)
-                            .opacity(0.24)
+                        ObsidianTheme.geminiLinear.frame(height: 26).blur(radius: 16).opacity(0.24)
                     } else {
                         RadialGradient(
                             colors: [ObsidianTheme.geminiViolet.opacity(0.20), ObsidianTheme.geminiBlue.opacity(0.08), .clear],
@@ -162,42 +154,12 @@ struct GeminiHardwareCore: View {
     }
 }
 
-// MARK: - 120Hz GPU Liquid-Glass Gemini Pulse Halo (Zero Idle Cost)
-
-private struct LiquidAuraEdge: Shape {
-    var topCornerRadius: CGFloat
-    var bottomCornerRadius: CGFloat
-    var outwardOffset: CGFloat
-
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { .init(topCornerRadius, bottomCornerRadius) }
-        set { topCornerRadius = newValue.first; bottomCornerRadius = newValue.second }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let topY = rect.minY, bottomY = rect.maxY + outwardOffset
-        let leftX = rect.minX + topCornerRadius - outwardOffset
-        let rightX = rect.maxX - topCornerRadius + outwardOffset
-
-        path.move(to: CGPoint(x: rect.maxX + outwardOffset, y: topY))
-        path.addQuadCurve(to: CGPoint(x: rightX, y: topY + topCornerRadius), control: CGPoint(x: rightX, y: topY))
-        path.addLine(to: CGPoint(x: rightX, y: bottomY - bottomCornerRadius))
-        path.addQuadCurve(to: CGPoint(x: rightX - bottomCornerRadius, y: bottomY), control: CGPoint(x: rightX, y: bottomY))
-        path.addLine(to: CGPoint(x: leftX + bottomCornerRadius, y: bottomY))
-        path.addQuadCurve(to: CGPoint(x: leftX, y: bottomY - bottomCornerRadius), control: CGPoint(x: leftX, y: bottomY))
-        path.addLine(to: CGPoint(x: leftX, y: topY + topCornerRadius))
-        path.addQuadCurve(to: CGPoint(x: rect.minX - outwardOffset, y: topY), control: CGPoint(x: leftX, y: topY))
-        return path
-    }
-}
+// MARK: - 120Hz GPU Liquid-Glass Gemini Pulse Halo (Unmounted When Inactive)
 
 struct GeminiLockedBorderAndAura: View {
     let style: NotchAppearanceStyle
     let isOpened: Bool
-    let isClosing: Bool
     let showClosedAura: Bool
-    let isFast: Bool
     let topRadius: CGFloat
     let bottomRadius: CGFloat
     var customColors: [Color]? = nil
@@ -217,65 +179,23 @@ struct GeminiLockedBorderAndAura: View {
         Color(red: 0.24, green: 0.78, blue: 1.00),
     ]
 
-    private var auraVisible: Bool {
-        style != .pureBlack && (isOpened || showClosedAura)
-    }
-
-    private var shouldAnimate: Bool {
-        auraVisible && !reduceMotion
-    }
-
+    private var auraVisible: Bool { style != .pureBlack && (isOpened || showClosedAura) }
+    private var shouldAnimate: Bool { auraVisible && !reduceMotion }
     private var effectiveRibbonStyle: Bool {
-        switch style {
-        case .prismRibbon: return true
-        case .geminiPlasma: return false
-        case .pureBlack: return preserveRibbonMask
-        }
+        style == .prismRibbon ? true : (style == .geminiPlasma ? false : preserveRibbonMask)
     }
 
     var body: some View {
-        let isOpenedRibbon = effectiveRibbonStyle && isOpened
-        let s0: Double = isOpenedRibbon ? 0.0 : (effectiveRibbonStyle ? 0.55 : 1.0)
-        let s1: Double = isOpenedRibbon ? 0.0 : (effectiveRibbonStyle ? 0.88 : 1.0)
-        let s2: Double = isOpenedRibbon ? 0.26 : 1.0
-
-        ZStack {
-            rotatingSpectrum
-                .mask {
-                    LiquidAuraEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius, outwardOffset: 9.0)
-                        .stroke(.white, style: StrokeStyle(lineWidth: 18, lineCap: .round, lineJoin: .round))
-                        .padding(glowPadding)
-                }
-                .blur(radius: 14)
-                .opacity(isOpened ? 0.50 : 0.68)
-
-            rotatingSpectrum
-                .mask {
-                    LiquidAuraEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius, outwardOffset: 3.5)
-                        .stroke(.white, style: StrokeStyle(lineWidth: 8.5, lineCap: .round, lineJoin: .round))
-                        .padding(glowPadding)
-                }
-                .blur(radius: 4.5)
-                .opacity(isOpened ? 0.72 : 0.90)
+        Group {
+            if auraVisible {
+                auraLayers
+                    .mask(verticalFadeMask)
+                    .opacity(isBreathing ? 0.80 : 1.0)
+                    .animation(isBreathing ? .easeInOut(duration: 2.0).repeatForever(autoreverses: true) : .default, value: isBreathing)
+                    .padding(-glowPadding)
+                    .transition(.opacity.animation(reduceMotion ? nil : .easeOut(duration: 0.22)))
+            }
         }
-        .mask {
-            LinearGradient(
-                stops: [
-                    .init(color: .white.opacity(s0), location: 0.00),
-                    .init(color: .white.opacity(s1), location: 0.32),
-                    .init(color: .white.opacity(s2), location: 0.54),
-                    .init(color: .white, location: 0.72),
-                    .init(color: .white, location: 1.00),
-                ],
-                startPoint: .top, endPoint: .bottom
-            )
-        }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: effectiveRibbonStyle)
-        .opacity(auraVisible ? 1 : 0)
-        .animation(reduceMotion ? nil : (auraVisible ? .easeOut(duration: 0.28) : .easeOut(duration: 0.14)), value: auraVisible)
-        .opacity(isBreathing ? 0.80 : 1.0)
-        .animation(isBreathing ? .easeInOut(duration: 2.0).repeatForever(autoreverses: true) : .default, value: isBreathing)
-        .padding(-glowPadding)
         .allowsHitTesting(false)
         .onAppear {
             if style != .pureBlack { preserveRibbonMask = (style == .prismRibbon) }
@@ -284,9 +204,46 @@ struct GeminiLockedBorderAndAura: View {
         .onChange(of: style) { _, newStyle in
             if newStyle != .pureBlack { preserveRibbonMask = (newStyle == .prismRibbon) }
         }
-        .onChange(of: shouldAnimate) { _, active in
-            syncMotion(active)
+        .onChange(of: shouldAnimate) { _, active in syncMotion(active) }
+    }
+
+    private var auraLayers: some View {
+        ZStack {
+            rotatingSpectrum
+                .mask {
+                    NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius, outwardOffset: 9.0)
+                        .stroke(.white, style: StrokeStyle(lineWidth: 18, lineCap: .round, lineJoin: .round))
+                        .padding(glowPadding)
+                }
+                .blur(radius: 14)
+                .opacity(isOpened ? 0.50 : 0.68)
+
+            rotatingSpectrum
+                .mask {
+                    NotchBottomEdge(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius, outwardOffset: 3.5)
+                        .stroke(.white, style: StrokeStyle(lineWidth: 8.5, lineCap: .round, lineJoin: .round))
+                        .padding(glowPadding)
+                }
+                .blur(radius: 4.5)
+                .opacity(isOpened ? 0.72 : 0.90)
         }
+    }
+
+    private var verticalFadeMask: some View {
+        let isOpenedRibbon = effectiveRibbonStyle && isOpened
+        let s0: Double = isOpenedRibbon ? 0.0 : (effectiveRibbonStyle ? 0.55 : 1.0)
+        let s1: Double = isOpenedRibbon ? 0.0 : (effectiveRibbonStyle ? 0.88 : 1.0)
+        let s2: Double = isOpenedRibbon ? 0.26 : 1.0
+        return LinearGradient(
+            stops: [
+                .init(color: .white.opacity(s0), location: 0.00),
+                .init(color: .white.opacity(s1), location: 0.32),
+                .init(color: .white.opacity(s2), location: 0.54),
+                .init(color: .white, location: 0.72),
+                .init(color: .white, location: 1.00),
+            ],
+            startPoint: .top, endPoint: .bottom
+        )
     }
 
     private func syncMotion(_ active: Bool) {
@@ -295,7 +252,7 @@ struct GeminiLockedBorderAndAura: View {
     }
 
     private var rotatingSpectrum: some View {
-        let colors = (customColors?.isEmpty == false) ? customColors! : Self.liquidGeminiColors
+        let colors = customColors.flatMap { $0.isEmpty ? nil : $0 } ?? Self.liquidGeminiColors
         return Color.clear
             .overlay {
                 AngularGradient(colors: colors, center: .center)
