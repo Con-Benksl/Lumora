@@ -407,7 +407,7 @@ nonisolated final class HookSocketServer: @unchecked Sendable {
         let subtitle = (obj["subtitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let progress: Double?
         if let p = (obj["progress"] as? Double) ?? (obj["progress"] as? Int).map(Double.init) {
-            progress = min(1.0, max(0.0, p > 1.0 ? p / 100.0 : p))
+            progress = min(1.0, max(0.0, p))
         } else {
             progress = nil
         }
